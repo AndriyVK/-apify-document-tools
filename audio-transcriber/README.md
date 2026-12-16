@@ -127,7 +127,7 @@ not replace it. `billedMinutes` shows the doubled count.
 |---|---|---|
 | `audio-minute` | **$6 per 1,000 minutes** ($7 on the free plan, $5 on Gold and higher) | every started minute of transcribed audio (at least 1 per file); twice with `crossCheck`; one more per minute with `translateTo` (not when the audio is already in that language) |
 
-Plus Apify's standard start fee of $0.05 per 1,000 runs. Subtitles, word timestamps and summaries are free. The run transcribes only as many minutes as
+Plus Apify's standard start fee of $0.05 per 1,000 runs; from 30 December 2026 a start fee of $0.002 per run ($0.001 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. Subtitles, word timestamps and summaries are free. The run transcribes only as many minutes as
 fit under your maximum charge per run and marks the item with a warning.
 
 ## Privacy
