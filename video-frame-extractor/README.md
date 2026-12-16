@@ -69,6 +69,21 @@ One item per video:
 }
 ```
 
+In `scenes` mode each item also has `sceneCount` and a `scenes` list - the scene boundaries from the cuts themselves,
+at no extra cost:
+
+```json
+"sceneCount": 5,
+"scenes": [
+  { "index": 1, "start": 0, "end": 16.5, "duration": 16.5, "frameIndex": 1, "frameTime": 2 },
+  { "index": 2, "start": 16.5, "end": 17.5, "duration": 1.0, "frameIndex": 2, "frameTime": 16.5 }
+]
+```
+
+`frameTime` can be later than `start` when `skipBlankFrames` replaced a black frame at the cut; it is `null` when the
+scene had only blank frames. Each frame also gets `scene` - the number of its scene. If `maxFramesPerVideo` stopped
+the search, `scenesTruncated` is `true` and the last scene has no `end`.
+
 A video that cannot be downloaded or decoded gets an `error` field instead and is **not charged**.
 
 ## Pricing

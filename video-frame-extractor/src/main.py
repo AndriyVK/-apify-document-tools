@@ -81,14 +81,18 @@ async def main() -> None:
                         ext, _ = FORMATS[fmt]
                         t0, t1 = window(meta['duration'], start_in, end_in)
                         skipped = 0
+                        cuts, scene_of = [], []   # scene starts (cut times) and the scene of each kept frame
                         if mode in ('scenes', 'keyframes'):
                             got = await asyncio.to_thread(select_frames, src, outdir, stem, fmt, max_width, mode,
                                                           threshold, limit, t0, t1)
+                            cuts = [t for t, _ in got]
+                            scene_of = list(range(len(got)))
                             if skip_blank:
-                                kept = []
+                                kept, scene_of = [], []
                                 for i, (t, f) in enumerate(got):
                                     if not is_blank(f):
                                         kept.append((t, f))
+                                        scene_of.append(i)
                                         continue
                                     # a fade-in or a black gap: look a little later, before the next scene starts
                                     nxt = got[i + 1][0] if i + 1 < len(got) else (t1 if t1 != math.inf
@@ -99,6 +103,7 @@ async def main() -> None:
                                                                                         max_width) \
                                                 and not is_blank(f):
                                             kept.append((round(t2, 3), f))
+                                            scene_of.append(i)
                                             break
                                     else:
                                         skipped += 1
@@ -143,6 +148,26 @@ async def main() -> None:
                         item['window'] = {'start': t0, 'end': None if t1 == math.inf else round(t1, 3)}
                     if skip_blank:
                         item['blankFramesSkipped'] = skipped
+                    if mode == 'scenes' and cuts:
+                        # Scene boundaries come from the cuts themselves, not from the (possibly shifted) frame times.
+                        # When maxFramesPerVideo stopped the search, the end of the last scene is unknown.
+                        stop = (min(t1, meta['duration']) if t1 != math.inf else meta['duration']) or None
+                        truncated = len(cuts) >= limit
+                        frame_at = {sc: frames[n] for n, sc in enumerate(scene_of)}
+                        scenes = []
+                        for i, c in enumerate(cuts):
+                            end = cuts[i + 1] if i + 1 < len(cuts) else (None if truncated else stop)
+                            f = frame_at.get(i)
+                            scenes.append({'index': i + 1, 'start': c, 'end': None if end is None else round(end, 3),
+                                           'duration': None if end is None else round(end - c, 3),
+                                           'frameIndex': f['index'] if f else None,
+                                           'frameTime': f['time'] if f else None})
+                            if f:
+                                f['scene'] = i + 1
+                        item['sceneCount'] = len(scenes)
+                        item['scenes'] = scenes
+                        if truncated:
+                            item['scenesTruncated'] = True
                     span_s = (min(t1, meta['duration']) if t1 != math.inf else meta['duration']) - t0
                     if mode == 'scenes' and len(frames) <= 1 and span_s > 30:
                         item['note'] = (f'Only {len(frames)} scene found at sceneThreshold {threshold:g}: the video '

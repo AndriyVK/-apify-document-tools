@@ -41,7 +41,19 @@
             },
             "frames": {
                 "type": "array",
-                "description": "index, time (s), timecode, key, url (download link), bytes"
+                "description": "index, time (s), timecode, key, url (download link), bytes; in scenes mode also scene (number of the scene the frame shows)"
+            },
+            "sceneCount": {
+                "type": "integer",
+                "description": "Scenes mode: number of scenes found"
+            },
+            "scenes": {
+                "type": "array",
+                "description": "Scenes mode: index, start, end, duration (s, from the cuts), frameIndex, frameTime (null if the scene had only blank frames)"
+            },
+            "scenesTruncated": {
+                "type": "boolean",
+                "description": "Scenes mode: maxFramesPerVideo stopped the search, so the last scene has no end"
             },
             "contactSheetUrl": {
                 "type": "string"
