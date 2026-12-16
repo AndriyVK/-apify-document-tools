@@ -132,7 +132,7 @@ Examples on a paid plan:
 - a 10-minute YouTube video without captions: $0.10;
 - a 1-minute TikTok with `crossCheck`: $0.012 (the recognition events are charged twice).
 
-Each run also carries Apify's standard start fee of $0.05 per 1,000 runs. Subtitles are free. If a run reaches your
+Each run also carries a start fee of $0.0015 per run ($0.0015 per GB of run memory, 1 GB by default), so that a run without results covers its platform cost. Subtitles are free. If a run reaches your
 maximum charge, the remaining videos are skipped.
 
 ## Privacy

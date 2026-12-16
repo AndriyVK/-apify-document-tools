@@ -32,7 +32,7 @@ RAG, and daily digests (schedule it every morning).
 | **Story context** | Topic headlines with related coverage from other outlets (story clusters) | Single article only |
 | **Publisher URL + article page + text** | **$3 per 1,000** in total (paid plans), $2.50 on Gold and higher; the page add-on only when the page was read | Leaders charge add-ons: $3.30-4 per 1,000 in total, plus start fees of $5 per 1,000 runs |
 | **Full text for AI** | Included, clean text without boilerplate | Often an extra fee per article page |
-| **Start fee** | Apify's minimum ($0.05 per 1,000 runs) - cheap for frequent small runs | Often $5 per 1,000 runs, some $90 |
+| **Start fee** | $0.0005 per run ($0.50 per 1,000 runs) - small, for frequent small runs | Often $5 per 1,000 runs, some $90 |
 
 ## Input
 
@@ -106,7 +106,7 @@ page cannot be read, the article is still returned with `urlError` or `detailsEr
 | `article` | $3 per 1,000 | **$2.50 per 1,000** (Bronze, Silver), **$2** (Gold and higher) | one article with its publisher URL |
 | `article-page` | $0.50 per 1,000 | **$0.50 per 1,000** | add-on with `articleDetails` / `fullText`: only for articles whose page was read (with `fullText`: whose text was extracted) |
 
-Plus Apify's standard start fee of $0.05 per 1,000 runs. Duplicates across queries are removed before charging, and
+Plus a start fee of $0.0005 per run (charged per GB of run memory, minimum one; the default 256 MB counts as one), so that a run without results covers its platform cost. Duplicates across queries are removed before charging, and
 the run stops before it would exceed your maximum charge per run.
 
 ## Guides

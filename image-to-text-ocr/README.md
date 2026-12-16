@@ -83,7 +83,7 @@ and is **not charged**.
 |---|---|---|
 | `image` | **$4 per 1,000** | one OCR'd image, TIFF frame or PDF page |
 
-Plus Apify's standard start fee of $0.05 per 1,000 runs. The run stops before it would exceed your maximum charge per run.
+Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
 ## Guides
 

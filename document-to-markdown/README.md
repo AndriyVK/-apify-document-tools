@@ -84,7 +84,7 @@ Pay per event - you pay only for converted pages:
 | `page` | **$2 per 1,000** ($2.50 on the free plan, $1.50 on Gold and higher) | a PDF page read from its text layer; for Office, HTML and text files - every 3,000 characters of output (at least 1 per document) |
 | `ocr-page` | **$4 per 1,000** | a scanned PDF page or an image frame read with OCR |
 
-Plus Apify's standard start fee of $0.05 per 1,000 runs. Failed documents and skipped pages are not charged, and pages
+Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. Failed documents and skipped pages are not charged, and pages
 with a text layer or blank pages are never charged as OCR. The run stops before it
 would exceed your maximum charge per run.
 
