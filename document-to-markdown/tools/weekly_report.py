@@ -53,21 +53,30 @@ def report(actor_id, queries) -> bool:
           f"build={act['taggedBuilds']['latest']['buildNumber']}")
     print(f"users: 7d={s.get('totalUsers7Days')} 30d={s.get('totalUsers30Days')} 90d={s.get('totalUsers90Days')} "
           f"all={s.get('totalUsers')}; runs all={s.get('totalRuns')}")
+    # Runs by other accounts (paying users and Apify's daily test) over 30 days. The Store listing does not carry
+    # this field, so it was always empty there; a jump here is the first sign of a real user (frames, 10.12.2026).
+    pub = s.get('publicActorRunStats30Days') or {}
+    print(f"other accounts' runs 30d: total={pub.get('TOTAL', 0)} failed={pub.get('FAILED', 0)} "
+          f"aborted={pub.get('ABORTED', 0)} timed-out={pub.get('TIMED-OUT', 0)}")
 
     listing = None
-    print('store search positions (top 200):')
+    # Since 30.11.2026 the Store API returns at most 100 items per page and `total` is only the page size:
+    # walk up to 3 pages (top 300) and report the position among them.
+    print('store search positions (top 300):')
     for q in queries:
-        d = call('GET', '/store?limit=200&search=' + urllib.parse.quote(q))
-        pos = None
-        for i, x in enumerate(d['items']):
-            if f"{x['username']}/{x['name']}".lower() == full.lower():
-                pos, listing = i + 1, x
-        print(f"  {q!r}: {pos or '-'} of {d['total']}")
+        pos, seen = None, 0
+        for off in (0, 100, 200):
+            d = call('GET', f'/store?limit=100&offset={off}&search=' + urllib.parse.quote(q))
+            for i, x in enumerate(d['items']):
+                if pos is None and f"{x['username']}/{x['name']}".lower() == full.lower():
+                    pos, listing = off + i + 1, x
+            seen += len(d['items'])
+            if pos or len(d['items']) < 100:
+                break
+        print(f"  {q!r}: {pos or '-'} of {'300+' if seen >= 300 else seen}")
     if listing:
-        r = listing['stats'].get('publicActorRunStats30Days') or {}
         print(f"store listing: rating={listing.get('actorReviewRating')} ({listing.get('actorReviewCount')} reviews), "
-              f"bookmarks={listing.get('bookmarkCount')}, x402={listing.get('isWhiteListedForAgenticPayments')}; "
-              f"public runs 30d: {r}")
+              f"bookmarks={listing.get('bookmarkCount')}, x402={listing.get('isWhiteListedForAgenticPayments')}")
 
     if '--positions-only' in sys.argv:   # catalogue only: no runs, nothing charged
         return True

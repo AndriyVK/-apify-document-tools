@@ -227,7 +227,7 @@ def _crop_headers_footers(pages, band: float = 0.12):
     info = []
     for p in pages:
         try:
-            lines = p.extract_text_lines(strip=True)
+            lines = p.extract_text_lines(strip=True, **TEXT_TOL)
         except Exception:  # noqa: BLE001
             lines = []
         h = float(p.height)
@@ -304,7 +304,7 @@ def _body_font_size(pages) -> float:
 def _pdf_page_markdown(page, body_size: float) -> str:
     """Text regions between tables (top to bottom) with tables rendered as Markdown."""
     try:
-        tables = sorted(page.find_tables(), key=lambda t: t.bbox[1])
+        tables = sorted(page.find_tables(TABLE_SETTINGS), key=lambda t: t.bbox[1])
     except Exception:  # noqa: BLE001
         tables = []
     out, top = [], 0
@@ -312,7 +312,7 @@ def _pdf_page_markdown(page, body_size: float) -> str:
         x0, t_top, x1, t_bottom = t.bbox
         if t_top > top:
             out.append(_region_text(page, top, t_top, body_size))
-        rows = t.extract()
+        rows = t.extract(**TEXT_TOL)
         if rows and len(rows) >= 2 and max(len(r) for r in rows) >= 2:
             out.append(table_to_markdown(rows))
         else:  # one-cell "table" (a frame around text): keep it as text
@@ -323,6 +323,12 @@ def _pdf_page_markdown(page, body_size: float) -> str:
     return '\n\n'.join(p for p in out if p.strip())
 
 
+# pdfplumber joins characters closer than x_tolerance (3 pt by default) into one word. LaTeX and other tightly set
+# PDFs (arXiv papers) have word gaps under 3 pt and came out as "Thedominantsequencetransduction...". A gap relative to
+# the character size keeps those spaces and changed no word on Word, LibreOffice, Chrome and form PDFs (18.12.2026).
+TEXT_TOL = {'x_tolerance_ratio': 0.15}
+TABLE_SETTINGS = {'text_x_tolerance_ratio': 0.15}
+
 BULLET = re.compile(r'^[•●▪◦\-–*]\s+')
 NUMBERED = re.compile(r'^(\d{1,3})[.)]\s+')
 
@@ -332,7 +338,7 @@ def _region_text(page, top, bottom, body_size) -> str:
     if bottom - top < 1:
         return ''
     region = page.crop((0, max(0, top), page.width, bottom), strict=False)
-    lines = region.extract_text_lines(return_chars=True, strip=True)
+    lines = region.extract_text_lines(return_chars=True, strip=True, **TEXT_TOL)
     md, para = [], []
 
     def flush():

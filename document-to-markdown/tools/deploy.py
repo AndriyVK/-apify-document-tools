@@ -32,14 +32,19 @@ def raw(path):
 
 
 def call(method, path, body=None):
-    req = urllib.request.Request(API + path, method=method, headers=_headers(),
-                                 data=json.dumps(body).encode() if body is not None else None)
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            body = json.loads(r.read() or b'{}')
-            return body.get('data') if isinstance(body, dict) else body  # dataset items come as a bare list
-    except urllib.error.HTTPError as e:
-        sys.exit(f'{method} {path}: HTTP {e.code} {e.read().decode()[:500]}')
+    data = json.dumps(body).encode() if body is not None else None
+    for attempt in range(4):
+        req = urllib.request.Request(API + path, method=method, headers=_headers(), data=data)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                out = json.loads(r.read() or b'{}')
+                return out.get('data') if isinstance(out, dict) else out  # dataset items come as a bare list
+        except urllib.error.HTTPError as e:
+            # A brief Apify gateway outage (502 on 21.12.2026) stopped the weekly report half-way: retry reads.
+            if e.code in (502, 503, 504) and method == 'GET' and attempt < 3:
+                time.sleep(5 * (attempt + 1))
+                continue
+            sys.exit(f'{method} {path}: HTTP {e.code} {e.read().decode()[:500]}')
 
 
 def main():
