@@ -19,7 +19,10 @@ def _on(host: str, hosts: tuple) -> bool:
 
 def site(url: str) -> str | None:
     """'tiktok' or 'facebook' for a page to open with yt-dlp, None for a file link; other video sites raise."""
-    host = (urllib.parse.urlparse(url.strip()).hostname or '').lower()
+    try:
+        host = (urllib.parse.urlparse(url.strip()).hostname or '').lower()
+    except ValueError as e:
+        raise DownloadError('this is not a valid link') from e
     for name, hosts in SITES.items():
         if _on(host, hosts):
             return name

@@ -11,3 +11,8 @@ def test_site():
     for u in ('https://youtu.be/x', 'https://www.instagram.com/reel/x/', 'https://x.com/a/status/1'):
         with pytest.raises(DownloadError):
             site(u)
+
+
+def test_broken_link_fails_alone():   # ValueError here used to stop the whole run
+    with pytest.raises(DownloadError):
+        site('http://[bad')

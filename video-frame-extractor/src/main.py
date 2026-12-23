@@ -12,7 +12,7 @@ import httpx
 from apify import Actor
 
 from .download import DownloadError, download
-from .frames import (FORMATS, FrameError, contact_sheet, grab, is_blank, plan_times, probe, select_frames,
+from .frames import (FORMATS, FrameError, contact_sheet, grab, is_blank, measure, plan_times, probe, select_frames,
                      timecode, window)
 from .pages import download_page, site as page_site
 
@@ -82,6 +82,8 @@ async def main() -> None:
                             name, _ = await download(client, url, src)
                         stem = _stem(name, idx)
                         meta = await asyncio.to_thread(probe, src)
+                        if not meta['duration'] and mode not in ('scenes', 'keyframes'):
+                            meta['duration'] = await asyncio.to_thread(measure, src)
                         ext, _ = FORMATS[fmt]
                         t0, t1 = window(meta['duration'], start_in, end_in)
                         skipped = 0

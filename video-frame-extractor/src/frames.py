@@ -42,6 +42,14 @@ def probe(path: str) -> dict:
             'formatName': info.get('format', {}).get('format_name')}
 
 
+def measure(path: str) -> float:
+    """Length of a file whose header has none (recordings made in a browser): the time of its last frame."""
+    p = _run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0',
+              path], 300)
+    times = [float(m) for m in re.findall(r'^\d+(?:\.\d+)?', p.stdout, re.M)]
+    return round(max(times) - min(times), 3) if len(times) > 1 else 0.0
+
+
 def parse_time(s: str) -> float:
     s = s.strip()
     if not re.fullmatch(r'(\d+:){0,2}\d+(\.\d+)?', s):
@@ -93,9 +101,15 @@ def _scale(max_width: int) -> list[str]:
 
 def grab(path: str, t: float, dest: str, fmt: str, max_width: int) -> bool:
     _, opts = FORMATS[fmt]
-    p = _run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{t:.3f}', '-i', path, '-frames:v', '1', *_scale(max_width),
-              *opts, '-f', 'image2', '-update', '1', dest], 120)
-    return p.returncode == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0
+    near = max(t - 30, 0)
+    # The quick jump first. Files without an index or with rare key frames give nothing: then decode up to the moment.
+    for before, after in ((['-ss', f'{t:.3f}'], []),
+                          (['-ss', f'{near:.3f}'] if near else [], ['-ss', f'{t - near:.3f}'])):
+        p = _run(['ffmpeg', '-v', 'error', '-y', *before, '-i', path, *after, '-frames:v', '1', *_scale(max_width),
+                  *opts, '-f', 'image2', '-update', '1', dest], 120)
+        if p.returncode == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0:
+            return True
+    return False
 
 
 def select_frames(path: str, outdir: str, stem: str, fmt: str, max_width: int, mode: str,
