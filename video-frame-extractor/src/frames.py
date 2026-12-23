@@ -10,6 +10,7 @@ import subprocess
 from PIL import Image, ImageDraw, ImageFont
 
 FORMATS = {'jpg': ('jpg', ['-q:v', '3']), 'png': ('png', []), 'webp': ('webp', ['-c:v', 'libwebp', '-quality', '85'])}
+NO_INDEX = ('mpegts', 'mpeg')
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
 
 
@@ -99,14 +100,33 @@ def _scale(max_width: int) -> list[str]:
     return ['-vf', f"scale='min({max_width},iw)':-2"] if max_width else []
 
 
-def grab(path: str, t: float, dest: str, fmt: str, max_width: int) -> bool:
+def with_index(path: str, container: str) -> tuple[str, str]:
+    """MPEG-TS and MPEG-PS have no index: ffmpeg would jump to the next key frame, seconds away from the asked moment.
+    The same picture stream is put into an MKV, nothing is re-encoded. Returns (file, container) to take frames from."""
+    if container not in NO_INDEX:
+        return path, container
+    out = path + '.mkv'
+    p = _run(['ffmpeg', '-v', 'error', '-y', '-fflags', '+genpts', '-i', path, '-map', '0:v:0', '-c', 'copy', out],
+             1800)
+    if p.returncode == 0 and os.path.exists(out) and measure(out) > 0:
+        os.replace(out, path)
+        return path, 'matroska,webm'
+    if os.path.exists(out):   # e.g. the disk is full: then every frame is decoded from the beginning, slow but exact
+        os.remove(out)
+    return path, container
+
+
+def grab(path: str, t: float, dest: str, fmt: str, max_width: int, container: str = '') -> bool:
+    """The frame at t seconds. False when there is none."""
     _, opts = FORMATS[fmt]
-    near = max(t - 30, 0)
-    # The quick jump first. Files without an index or with rare key frames give nothing: then decode up to the moment.
-    for before, after in ((['-ss', f'{t:.3f}'], []),
-                          (['-ss', f'{near:.3f}'] if near else [], ['-ss', f'{t - near:.3f}'])):
+    # From the beginning: no index at all, or AVI/FLV near 0:00, where the jump skips to the second key frame
+    slow = container in NO_INDEX or (container in ('avi', 'flv') and t < 1)
+    near = 0 if slow else max(t - 30, 0)
+    late = (['-ss', f'{near:.3f}'] if near else [], ['-ss', f'{t - near:.3f}'])
+    # The quick jump first. Files with a broken index or rare key frames give nothing: then decode up to the moment.
+    for before, after in [late] if slow else [(['-ss', f'{t:.3f}'], []), late]:
         p = _run(['ffmpeg', '-v', 'error', '-y', *before, '-i', path, *after, '-frames:v', '1', *_scale(max_width),
-                  *opts, '-f', 'image2', '-update', '1', dest], 120)
+                  *opts, '-f', 'image2', '-update', '1', dest], 600 if slow else 120)
         if p.returncode == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0:
             return True
     return False
@@ -123,9 +143,9 @@ def select_frames(path: str, outdir: str, stem: str, fmt: str, max_width: int, m
     if max_width:
         filters.append(f"scale='min({max_width},iw)':-2")
     pre = ['-skip_frame', 'nokey'] if mode == 'keyframes' else []
+    post = ['-t', f'{end - start:.3f}'] if end not in (None, math.inf) else []
     if start > 0:
         pre += ['-ss', f'{start:.3f}']
-    post = ['-t', f'{end - start:.3f}'] if end not in (None, math.inf) else []
     p = _run(['ffmpeg', '-v', 'info', '-y', *pre, '-i', path, *post, '-vf', ','.join(filters), '-fps_mode', 'vfr',
               '-frames:v', str(max_frames), *opts, '-f', 'image2', pattern], 1800)
     if p.returncode != 0:

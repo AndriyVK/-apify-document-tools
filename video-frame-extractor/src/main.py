@@ -7,13 +7,14 @@ import mimetypes
 import os
 import re
 import tempfile
+from functools import partial
 
 import httpx
 from apify import Actor
 
 from .download import DownloadError, download
 from .frames import (FORMATS, FrameError, contact_sheet, grab, is_blank, measure, plan_times, probe, select_frames,
-                     timecode, window)
+                     timecode, window, with_index)
 from .pages import download_page, site as page_site
 
 EVENT_FRAME = 'frame'
@@ -84,6 +85,8 @@ async def main() -> None:
                         meta = await asyncio.to_thread(probe, src)
                         if not meta['duration'] and mode not in ('scenes', 'keyframes'):
                             meta['duration'] = await asyncio.to_thread(measure, src)
+                        _, container = await asyncio.to_thread(with_index, src, meta['formatName'])
+                        cut = partial(grab, container=container)
                         ext, _ = FORMATS[fmt]
                         t0, t1 = window(meta['duration'], start_in, end_in)
                         skipped = 0
@@ -105,7 +108,7 @@ async def main() -> None:
                                                                                  else meta['duration'])
                                     for dt in (0.7, 2.0):
                                         t2 = t + dt
-                                        if t2 < nxt - 0.05 and await asyncio.to_thread(grab, src, t2, f, fmt,
+                                        if t2 < nxt - 0.05 and await asyncio.to_thread(cut, src, t2, f, fmt,
                                                                                         max_width) \
                                                 and not is_blank(f):
                                             kept.append((round(t2, 3), f))
@@ -120,12 +123,12 @@ async def main() -> None:
                             got = []
                             for n, t in enumerate(times, 1):
                                 dest = os.path.join(outdir, f'{stem}-{n:05d}.{ext}')
-                                if not await asyncio.to_thread(grab, src, t, dest, fmt, max_width):
+                                if not await asyncio.to_thread(cut, src, t, dest, fmt, max_width):
                                     continue
                                 if skip_blank and is_blank(dest):
                                     # a fade or a black gap: try a little later, inside the window, once
                                     t2 = min(t + 0.7, (t1 if t1 != math.inf else t + 0.7) - 0.05)
-                                    ok2 = t2 > t and await asyncio.to_thread(grab, src, t2, dest, fmt, max_width)
+                                    ok2 = t2 > t and await asyncio.to_thread(cut, src, t2, dest, fmt, max_width)
                                     if not ok2 or is_blank(dest):
                                         skipped += 1
                                         continue
