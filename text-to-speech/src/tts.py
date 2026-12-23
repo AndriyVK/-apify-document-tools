@@ -18,8 +18,8 @@ from piper.config import PiperConfig
 
 HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/'
 # Only voices whose training data allows commercial use (CC0, public domain, Apache 2.0, CC BY 4.0).
-# uk_UA-ukrainian_tts is left out: its character-based model skips capital letters and digits.
 VOICES = {
+    'uk_UA-mykyta-medium': ('Ukrainian', 'CC0'),
     'uk_UA-tetiana-high': ('Ukrainian', 'Apache-2.0'),
     'uk_UA-mykyta-high': ('Ukrainian', 'Apache-2.0'),
     'uk_UA-oleksa-high': ('Ukrainian', 'Apache-2.0'),
@@ -58,6 +58,11 @@ VOICES = {
     'fa_IR-amir-medium': ('Persian', 'CC0'),
     'vi_VN-vais1000-medium': ('Vietnamese', 'CC BY 4.0'),
 }
+# uk_UA-ukrainian_tts is one model with three speakers. It reads letters, not sounds: no capitals, digits or Latin, so
+# its text goes through uk_speech and uk_letters first.
+LETTER_VOICES = {'uk_UA-mykyta-medium': ('uk_UA-ukrainian_tts-medium', 'mykyta')}
+DEFAULT_SPEED = 1.12
+VOICE_SPEED = {'uk_UA-mykyta-medium': 1.17}   # chosen by ear, 23.12.2026
 SENTENCE_PAUSE = 0.25
 PARAGRAPH_PAUSE = 0.7
 MAX_SENTENCE_CHARS = 400
@@ -65,6 +70,13 @@ MAX_SENTENCE_CHARS = 400
 
 class TtsError(Exception):
     pass
+
+
+def cpu_threads() -> int:
+    """onnxruntime and torch start a thread per host CPU; on Apify a run gets one core per 4 GB of memory, and extra
+    threads only fight over it (measured: 10x slower and more)."""
+    memory = int(os.environ.get('ACTOR_MEMORY_MBYTES') or os.environ.get('APIFY_MEMORY_MBYTES') or 0)
+    return max(1, memory // 4096) if memory else (os.cpu_count() or 1)
 
 
 def voice_path(voice: str) -> str:
@@ -75,6 +87,7 @@ def voice_path(voice: str) -> str:
 def load_voice(voice: str, cache_dir: str) -> PiperVoice:
     if voice not in VOICES:
         raise TtsError(f'unknown voice "{voice}"')
+    voice = LETTER_VOICES.get(voice, (voice,))[0]
     os.makedirs(cache_dir, exist_ok=True)
     model = os.path.join(cache_dir, voice + '.onnx')
     for suffix in ('.onnx.json', '.onnx'):
@@ -88,12 +101,8 @@ def load_voice(voice: str, cache_dir: str) -> PiperVoice:
             except OSError as e:
                 raise TtsError(f'could not download voice {voice}: {e}') from e
             os.replace(dest + '.part', dest)
-    # onnxruntime would start a thread per host CPU; on Apify a run gets one core per 4 GB of memory, and extra
-    # threads only fight over it (measured: 10x slower)
-    memory = int(os.environ.get('ACTOR_MEMORY_MBYTES') or os.environ.get('APIFY_MEMORY_MBYTES') or 0)
-    threads = max(1, memory // 4096) if memory else (os.cpu_count() or 1)
     opts = onnxruntime.SessionOptions()
-    opts.intra_op_num_threads = threads
+    opts.intra_op_num_threads = cpu_threads()
     opts.inter_op_num_threads = 1
     with open(model + '.json', encoding='utf-8') as f:
         config = PiperConfig.from_dict(json.load(f))
@@ -204,22 +213,75 @@ QUOTES = re.compile('[«»“”„‟"]')
 STYLES = {'standard': (0.667, 0.8), 'lively': (0.9, 1.15)}
 
 
+def _document_signs(text: str) -> str:
+    """Signs of contracts and price lists the letter voice would drop: areas, volumes, phone numbers."""
+    for sign, one, many in (('м²', 'квадратний метр', 'квадратних метрів'), ('м³', 'кубічний метр', 'кубічних метрів')):
+        text = re.sub(rf'\b(за|на)\s+{sign}', rf'\1 {one}', text)
+        text = text.replace(sign, many)
+    text = re.sub(r'(?<![\d-])(\d{2,3})-(\d{2})-(\d{2})(?![\d-])', r'\1 \2 \3', text)   # 123-45-67
+    return re.sub(r'(?<![\d.,:/-])0(?=\d+(?![.:/]\d))', 'нуль ', text)   # 067: the zero is said
+
+
+def parse_pronunciations(lines) -> list[tuple[re.Pattern, str]]:
+    """["Nova Poshta = Нова Пошта", "замок = з+амок"] -> [(whole words, how to say them)]; "+" stands before the
+    stressed vowel (a combining acute accent after it works too). Longer entries go first."""
+    out = {}
+    for line in lines or []:
+        word, eq, said = str(line).partition('=')
+        word, said = word.strip(), said.strip()
+        if not eq or not word or not said:
+            raise TtsError(f'pronunciations: "{str(line)[:80]}" is not like "word = how to say it"')
+        out[word] = re.sub(r'\+(\w)', '\\1\u0301', said)
+    return [(re.compile(rf'(?<!\w){re.escape(w)}(?!\w)', re.I), out[w]) for w in sorted(out, key=len, reverse=True)]
+
+
+def _say(text: str, rules) -> tuple[str, dict[str, str]]:
+    """The text with the user's pronunciations; also {word: the same word with its stress} for the stressed ones."""
+    stressed = {}
+    for rx, said in rules or []:
+        text, n = rx.subn(lambda m: said, text)
+        if n:
+            stressed.update({w.replace('\u0301', '').lower(): w.lower() for w in re.findall(r"[\w'’\u0301-]+", said)
+                             if '\u0301' in w})
+    return text, stressed
+
+
+def _synthesize_letters(voice: PiperVoice, text: str, cfg: SynthesisConfig, stress: dict[str, str]) -> bytes:
+    from .uk_letters import by_grammar, synthesize_uk_text
+    from .uk_numerals import years_in_words
+    from .uk_speech import digits_in_words, for_voice
+    said = digits_in_words(for_voice(years_in_words(_document_signs(text), 'uk'), 'uk'), 'uk').strip()
+    if not re.search(r'[а-яіїєґ]', said, re.I):
+        return b''
+    if said[-1].isalnum() or said[-1] == '\u0301':
+        said += '.'   # without a full stop the last vowel is cut
+    # the word before decides «за́мок» / «замо́к», «ру́ки» / «руки́»; the user's own stresses win
+    return synthesize_uk_text(voice, said, cfg, {**by_grammar(said), **stress})
+
+
 def synthesize(voice: PiperVoice, paras: list[list[str]], speed: float, speaker: int | None = None,
-               ukrainian: bool = False, style: str = 'standard') -> tuple[bytes, int, list[tuple[float, float, str]]]:
+               ukrainian: bool = False, style: str = 'standard', rules=None) -> tuple[bytes, int, list[tuple[float, float, str]]]:
     """Returns (16-bit mono PCM, sample rate, cues [(start, end, sentence)]).
     ukrainian=True puts the word stress from a dictionary (espeak often stresses Ukrainian words wrongly)."""
-    noise, noise_w = STYLES[style]
-    cfg = SynthesisConfig(length_scale=1 / speed, speaker_id=speaker, noise_scale=noise, noise_w_scale=noise_w)
+    letters = str(getattr(voice.config.phoneme_type, 'value', voice.config.phoneme_type)) == 'text'
+    if letters:   # its own variation: the styles were tuned on the other voices
+        cfg = SynthesisConfig(length_scale=1 / speed, speaker_id=speaker)
+    else:
+        noise, noise_w = STYLES[style]
+        cfg = SynthesisConfig(length_scale=1 / speed, speaker_id=speaker, noise_scale=noise, noise_w_scale=noise_w)
     rate = voice.config.sample_rate
     pcm, cues, t = bytearray(), [], 0.0
     for pi, sentences in enumerate(paras):
         for si, s in enumerate(sentences):
-            spoken = QUOTES.sub('', s)
-            if ukrainian:
+            spoken, stress = _say(QUOTES.sub('', s), rules)
+            if letters:
+                audio = _synthesize_letters(voice, spoken, cfg, stress)
+            elif ukrainian:
+                from .uk_letters import COMMON
                 from .uk_stress import synthesize_uk
-                audio, _ = synthesize_uk(voice, spoken, cfg)
+                audio, _ = synthesize_uk(voice, spoken.replace('\u0301', ''), cfg, {**COMMON, **stress})
             else:
-                audio = b''.join(c.audio_int16_bytes for c in voice.synthesize(spoken, cfg))
+                audio = b''.join(c.audio_int16_bytes for c in voice.synthesize(spoken.replace('\u0301', ''), cfg))
             if not audio:
                 continue
             dur = len(audio) / 2 / rate

@@ -54,6 +54,10 @@ def _stressify(text: str) -> str:
     if os.environ.get('UK_STRESS_MODE') == 'lite':
         return _stressify_lite(text)
     if _stressifier is None:
+        import torch
+
+        from .tts import cpu_threads
+        torch.set_num_threads(cpu_threads())   # without it one page of text did not finish in 280 s (22.12.2026)
         from ukrainian_word_stress import OnAmbiguity, StressSymbol, Stressifier
         _stressifier = Stressifier(stress_symbol=StressSymbol.CombiningAcuteAccent, on_ambiguity=OnAmbiguity.First)
     return _stressifier(text)

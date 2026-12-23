@@ -14,6 +14,7 @@ from apify import Actor
 from .download import DownloadError, download
 from .frames import (FORMATS, FrameError, contact_sheet, grab, is_blank, plan_times, probe, select_frames,
                      timecode, window)
+from .pages import download_page, site as page_site
 
 EVENT_FRAME = 'frame'
 EVENT_SCENE_MINUTE = 'scene-minute'  # scene detection decodes the whole video
@@ -75,7 +76,10 @@ async def main() -> None:
                     outdir = os.path.join(tmp, f'out-{idx:04d}')
                     os.makedirs(outdir)
                     try:
-                        name, _ = await download(client, url, src)
+                        if page_site(url):
+                            name = await asyncio.to_thread(download_page, url, src)
+                        else:
+                            name, _ = await download(client, url, src)
                         stem = _stem(name, idx)
                         meta = await asyncio.to_thread(probe, src)
                         ext, _ = FORMATS[fmt]

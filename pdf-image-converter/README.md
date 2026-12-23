@@ -7,6 +7,8 @@ in bulk, with a download link for every file.
 - **Images → PDF.** One PDF per image, or all images merged into a single PDF.
 - **Image format conversion.** PNG, JPG, WebP, TIFF, GIF, BMP, HEIC/HEIF and AVIF in, PNG/JPG/WebP/TIFF out;
   multi-page TIFFs are split into frames; EXIF rotation is applied; optional downscaling.
+- **Share links work as they are:** Google Drive, Dropbox and GitHub links from the "Copy link" button (access
+  "Anyone with the link") - no need to build a direct download URL.
 - **ZIP of everything** and per-file download links in the dataset.
 
 ## Why this Actor

@@ -15,7 +15,7 @@
             "title": "Document URLs (optional)",
             "type": "array",
             "editor": "requestListSources",
-            "description": "Links to TXT, Markdown, HTML, PDF (with a text layer) or DOCX files; each becomes one audio file. Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
+            "description": "Links to TXT, Markdown, HTML, PDF (with a text layer) or DOCX files; each becomes one audio file. Share links from Google Drive, Docs, Dropbox and GitHub work as they are (set access to \"Anyone with the link\"). Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
             "default": []
         },
         "voice": {
@@ -24,6 +24,7 @@
             "editor": "select",
             "description": "Pick a voice in the language of your text. \"high\" voices sound most natural and cost more per minute (see Pricing); \"medium\"/\"low\" voices are fast and cheap.",
             "enum": [
+                "uk_UA-mykyta-medium",
                 "uk_UA-mykyta-high",
                 "uk_UA-tetiana-high",
                 "uk_UA-oleksa-high",
@@ -63,7 +64,8 @@
                 "vi_VN-vais1000-medium"
             ],
             "enumTitles": [
-                "Ukrainian - Mykyta (high quality, recommended)",
+                "Ukrainian - Mykyta (fast, most even pace, recommended)",
+                "Ukrainian - Mykyta (high quality)",
                 "Ukrainian - Tetiana (high quality)",
                 "Ukrainian - Oleksa (high quality)",
                 "English (US) - Ljspeech (high quality)",
@@ -106,10 +108,18 @@
         "speed": {
             "title": "Speed",
             "type": "number",
-            "description": "0.5 = slow, 1 = the voice's own pace, 1.12 = default (smoother, fewer hesitations), 1.5 = fast.",
+            "description": "0.5 = slow, 1 = the voice's own pace, 2 = fast. Empty = the best pace for the voice: 1.17 for Ukrainian Mykyta (fast), 1.12 for the others.",
             "minimum": 0.5,
-            "maximum": 2,
-            "default": 1.12
+            "maximum": 2
+        },
+        "pronunciations": {
+            "title": "Pronunciations (optional)",
+            "type": "array",
+            "editor": "stringList",
+            "items": {
+                "type": "string"
+            },
+            "description": "Names, brands and words the voice says wrongly, one per line: \"word = how to say it\", e.g. \"Nova Poshta = Нова Пошта\" or \"SQL = sequel\". For Ukrainian voices put + before the stressed vowel: \"замок = з+амок\". Subtitles keep the original spelling."
         },
         "style": {
             "title": "Delivery",

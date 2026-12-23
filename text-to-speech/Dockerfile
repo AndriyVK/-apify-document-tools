@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=myuser:myuser . ./
 RUN python -m compileall -q src/
 # The default voices and the Ukrainian stress models are baked into the image; other voices download on first use
-RUN python -c "from src.tts import load_voice; [load_voice(v, 'voices') for v in ('en_US-john-medium', 'uk_UA-tetiana-high', 'uk_UA-mykyta-high')]" \
+RUN python -c "from src.tts import load_voice; [load_voice(v, 'voices') for v in ('en_US-john-medium', 'uk_UA-mykyta-medium', 'uk_UA-tetiana-high', 'uk_UA-mykyta-high')]" \
  && python -c "from ukrainian_word_stress import Stressifier; print(Stressifier()('Перевірка наголосу.'))"
 
 CMD ["python", "-m", "src"]

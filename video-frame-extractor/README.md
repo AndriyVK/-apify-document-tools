@@ -1,8 +1,9 @@
-# Video Frame Extractor: Thumbnails, Scenes, Keyframes, Timecodes
+# Video Frame Extractor: TikTok, Facebook, Google Drive & MP4 to Images, Scenes, Keyframes
 
 Turn videos into still images: thumbnails for a gallery, one frame per scene for AI vision or video search, or frames at
 the exact moments you need - each with its timecode and a download link.
 
+- **Paste the link you have:** TikTok and Facebook videos, Google Drive and Dropbox share links, or a direct file URL.
 - **Five modes:** N evenly spaced frames, one frame every N seconds, exact timestamps (`90.5`, `01:30`, `1:02:03`),
   every **scene change** (adjustable sensitivity), or the video's **keyframes**.
 - **JPG, PNG or WebP**, optional downscaling (`maxWidth`).
@@ -15,6 +16,7 @@ the exact moments you need - each with its timecode and a download link.
 | | This Actor | Typical alternatives in the Apify Store (Oct 2026) |
 |---|---|---|
 | **Price** | **$2 per 1,000 frames** ($1.50 on Gold+), no per-video fee | $2 per 1,000 frames, often plus $2-10 per 1,000 videos |
+| **Links** | TikTok, Facebook, Google Drive, Dropbox, GitHub, any file URL - at the same price | Some charge $5 per 1,000 TikTok videos on top of the frames |
 | **Modes** | Evenly spaced, every N seconds, exact timestamps, scene changes, keyframes | Two or three modes |
 | **Extras** | Free contact sheet, timecodes, video metadata, JPG/PNG/WebP, downscaling, time window, blank-frame skipping (not charged) | Contact sheet as a paid add-on or missing |
 
@@ -34,7 +36,7 @@ the exact moments you need - each with its timecode and a download link.
 
 | Field | Meaning |
 |---|---|
-| `sources` | Direct links to video files. Pages like YouTube are not supported. Files in your own Apify key-value store work too: set the store's access to "Anyone with ID can read" and use `https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>` (the Actor runs with limited permissions and does not use your token). |
+| `sources` | TikTok or Facebook video links, share links from Google Drive, Dropbox or GitHub (access "Anyone with the link"), or direct links to video files. YouTube and Instagram pages are not supported. Files in your own Apify key-value store work too: set the store's access to "Anyone with ID can read" and use `https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>` (the Actor runs with limited permissions and does not use your token). |
 | `mode` | `count`, `interval`, `timestamps`, `scenes` or `keyframes` |
 | `frameCount` | Frames for `count` |
 | `intervalSeconds` | Seconds between frames for `interval` (0.5 = two per second) |
@@ -125,7 +127,7 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~video-frame-extractor/run-s
 
 ## Limits
 
-- Direct file links only (no YouTube, TikTok or other page links). Maximum 2 GB per file.
+- YouTube, Instagram and X page links are not supported. Maximum 2 GB per file, 500 MB per TikTok or Facebook video.
 - Scene detection compares brightness and colour between frames: slow fades may produce no frame; lower the sensitivity.
 - Videos without hard cuts (interviews, lectures, screen recordings) give only the first scene; the result then has a
   `note` with advice: lower `sceneThreshold` (e.g. 0.1) or use mode `interval`.

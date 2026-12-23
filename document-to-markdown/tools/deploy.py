@@ -16,7 +16,7 @@ API = 'https://api.apify.com/v2'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = ['Dockerfile', '.dockerignore', 'requirements.txt', 'README.md',
          '.actor/actor.json', '.actor/input_schema.json', '.actor/dataset_schema.json', '.actor/output_schema.json',
-         'src/__init__.py', 'src/__main__.py', 'src/main.py', 'src/convert.py']
+         'src/__init__.py', 'src/__main__.py', 'src/main.py', 'src/convert.py', 'src/links.py']
 
 
 def _headers():

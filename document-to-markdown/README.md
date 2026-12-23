@@ -4,6 +4,8 @@ Turn any business document into clean Markdown, JSON tables and RAG-ready chunks
 images, DOCX/DOC, XLSX/XLS, PPTX/PPT, ODT/ODS/ODP, RTF and HTML.
 
 - **Every common format in one place.** Modern and legacy Office files (DOC, XLS, PPT, RTF, OpenDocument) are converted too.
+- **Share links work as they are:** Google Drive, Google Docs, Sheets and Slides, Dropbox and GitHub links from the "Copy link" button (access
+  "Anyone with the link") - no need to build a direct download URL.
 - **OCR only where it is needed.** Pages with a text layer are read directly. Scanned pages and images go through
   Tesseract OCR in 11 languages, including **Ukrainian and Russian** (Cyrillic) as well as English, German, French,
   Spanish, Italian, Portuguese, Polish, Dutch and Czech.

@@ -6,7 +6,7 @@
         "sources": {
             "title": "Audio or video URLs",
             "type": "array",
-            "description": "Public URLs of audio or video files: MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, MP4, MOV, MKV, WebM, AVI and more. Long files are split automatically. Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
+            "description": "Public URLs of audio or video files: MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, MP4, MOV, MKV, WebM, AVI and more. Long files are split automatically. Share links from Google Drive, Dropbox and GitHub work as they are (set access to \"Anyone with the link\"). Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
             "editor": "requestListSources",
             "prefill": [
                 {

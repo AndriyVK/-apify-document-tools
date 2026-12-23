@@ -4,9 +4,9 @@
     "schemaVersion": 1,
     "properties": {
         "sources": {
-            "title": "Video URLs",
+            "title": "Video URLs (files, TikTok, Facebook, Google Drive)",
             "type": "array",
-            "description": "Direct links to video files (MP4, MOV, WebM, MKV, AVI, M4V, MPEG, 3GP…), up to 2 GB each. Pages like YouTube are not supported - use a direct file link. Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
+            "description": "Links to TikTok or Facebook videos, or to video files (MP4, MOV, WebM, MKV, AVI, M4V, MPEG, 3GP…), up to 2 GB each. YouTube and Instagram pages are not supported. Share links from Google Drive, Dropbox and GitHub work as they are (set access to \"Anyone with the link\"). Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
             "editor": "requestListSources",
             "prefill": [
                 {

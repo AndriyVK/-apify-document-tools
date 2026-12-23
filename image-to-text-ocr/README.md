@@ -5,6 +5,8 @@ confidence and position of every line and word.
 
 - **Images and scanned PDFs.** PNG, JPG, WebP, TIFF (multi-page), GIF, BMP, iPhone HEIC/HEIF, AVIF and PDF pages;
   choose pages like `1-3,5,8-`.
+- **Share links work as they are:** Google Drive, Dropbox and GitHub links from the "Copy link" button (access
+  "Anyone with the link") - no need to build a direct download URL.
 - **38 languages**, several at once: English, Ukrainian, Russian, German, French, Spanish, Italian, Portuguese, Polish,
   Dutch, Czech, Turkish, Arabic, Hebrew, Hindi, Chinese, Japanese, Korean, Vietnamese and more.
 - **Structured output.** Plain text with paragraphs, plus lines and (optionally) words with confidence 0-100 and

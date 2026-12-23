@@ -12,7 +12,7 @@ import httpx
 from apify import Actor
 
 from .download import DownloadError, download
-from .tts import STYLES, VOICES, TtsError, encode, extract_text, load_voice, split_text, synthesize, to_srt, to_vtt
+from .tts import DEFAULT_SPEED, LETTER_VOICES, VOICE_SPEED, STYLES, VOICES, TtsError, encode, extract_text, load_voice, parse_pronunciations, split_text, synthesize, to_srt, to_vtt
 
 EVENT_MINUTE = 'audio-minute'
 EVENT_HQ_MINUTE = 'hq-audio-minute'  # high-quality voices need ~7x more CPU per minute
@@ -21,9 +21,16 @@ VOICE_CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 MIME = {'mp3': 'audio/mpeg', 'wav': 'audio/wav', 'ogg': 'audio/ogg'}
 
 
+# The schema's default for "text": Apify fills it in when the caller gives only documents, and nobody asked to read it
+EXAMPLE_TEXT = ('Hello! This is a natural-sounding neural voice. It can read articles, documents and books aloud, '
+                'and it creates subtitles too.')
+
+
 def _sources(inp: dict) -> list[dict]:
     out = []
     text = inp.get('text')
+    if inp.get('sources') and isinstance(text, str) and text.strip() == EXAMPLE_TEXT:
+        text = None
     if isinstance(text, str) and text.strip():
         out.append({'text': text})
     for item in inp.get('sources') or []:
@@ -53,7 +60,7 @@ async def main() -> None:
         if voice_id not in VOICES or fmt not in MIME:
             await Actor.fail(status_message=f'Unknown voice "{voice_id}" or format "{fmt}".')
             return
-        speed = min(max(float(inp.get('speed') or 1.12), 0.5), 2.0)
+        speed = min(max(float(inp.get('speed') or VOICE_SPEED.get(voice_id, DEFAULT_SPEED)), 0.5), 2.0)
         ukrainian = VOICES[voice_id][0] == 'Ukrainian'
         style = str(inp.get('style') or 'auto')
         if style == 'auto':
@@ -66,11 +73,14 @@ async def main() -> None:
         max_chars = min(max(int(inp.get('maxCharactersPerItem') or 200000), 100), 1000000)
 
         try:
+            rules = parse_pronunciations(inp.get('pronunciations'))
             voice = await asyncio.to_thread(load_voice, voice_id, VOICE_CACHE)
         except TtsError as e:
             await Actor.fail(status_message=str(e))
             return
-        if speaker is not None and voice.config.num_speakers <= 1:
+        if voice_id in LETTER_VOICES:
+            speaker = voice.config.speaker_id_map[LETTER_VOICES[voice_id][1]]
+        elif speaker is not None and voice.config.num_speakers <= 1:
             speaker = None
         event = EVENT_HQ_MINUTE if voice_id.endswith('-high') else EVENT_MINUTE
 
@@ -98,7 +108,7 @@ async def main() -> None:
                         if not paras:
                             raise TtsError('no text to read')
                         pcm, rate, cues = await asyncio.to_thread(synthesize, voice, paras, speed, speaker,
-                                                                    ukrainian, style)
+                                                                    ukrainian, style, rules)
                         if not pcm:
                             raise TtsError('the voice produced no audio for this text')
                         stem = _stem(src, idx)
@@ -125,4 +135,5 @@ async def main() -> None:
                     minutes = max(1, math.ceil(duration / 60))
                     await Actor.charge(event, count=minutes if left is None else min(minutes, left))
                     ok += 1
+                    Actor.log.info(f'{label[:120]}: {chars} characters -> {duration:.0f} s of audio')
         await Actor.set_status_message(f'Generated {ok} audio file(s), failed {failed}.')

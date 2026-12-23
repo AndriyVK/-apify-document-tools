@@ -5,6 +5,8 @@ Whisper large-v3 model - 99 languages, automatic language detection, files of an
 
 - **Any audio or video format.** MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, MP4, MOV, MKV, WebM, AVI… The speech track is
   extracted automatically.
+- **Share links work as they are:** Google Drive, Dropbox and GitHub links from the "Copy link" button (access
+  "Anyone with the link") - no need to build a direct download URL.
 - **Long recordings.** Meetings, lectures, podcasts and interviews are split into 10-minute parts and stitched back
   with continuous timestamps.
 - **Strong non-English support.** Whisper large-v3 handles Ukrainian, Polish, German, Spanish, Russian and 90+ more

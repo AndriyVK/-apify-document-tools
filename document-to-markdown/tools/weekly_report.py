@@ -60,20 +60,17 @@ def report(actor_id, queries) -> bool:
           f"aborted={pub.get('ABORTED', 0)} timed-out={pub.get('TIMED-OUT', 0)}")
 
     listing = None
-    # Since 30.11.2026 the Store API returns at most 100 items per page and `total` is only the page size:
-    # walk up to 3 pages (top 300) and report the position among them.
-    print('store search positions (top 300):')
+    # The Store API returns at most 100 items for a search, and `offset` is ignored with `search`: every "page" is the
+    # same first 100 (checked 22.12.2026). So a position is known only inside the top 100.
+    print('store search positions (top 100):')
     for q in queries:
-        pos, seen = None, 0
-        for off in (0, 100, 200):
-            d = call('GET', f'/store?limit=100&offset={off}&search=' + urllib.parse.quote(q))
-            for i, x in enumerate(d['items']):
-                if pos is None and f"{x['username']}/{x['name']}".lower() == full.lower():
-                    pos, listing = off + i + 1, x
-            seen += len(d['items'])
-            if pos or len(d['items']) < 100:
+        items = call('GET', '/store?limit=100&search=' + urllib.parse.quote(q))['items']
+        pos = None
+        for i, x in enumerate(items):
+            if f"{x['username']}/{x['name']}".lower() == full.lower():
+                pos, listing = i + 1, x
                 break
-        print(f"  {q!r}: {pos or '-'} of {'300+' if seen >= 300 else seen}")
+        print(f"  {q!r}: {pos or '-'} of {len(items)}")
     if listing:
         print(f"store listing: rating={listing.get('actorReviewRating')} ({listing.get('actorReviewCount')} reviews), "
               f"bookmarks={listing.get('bookmarkCount')}, x402={listing.get('isWhiteListedForAgenticPayments')}")

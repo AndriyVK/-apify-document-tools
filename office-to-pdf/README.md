@@ -4,6 +4,8 @@ Convert office documents to PDF - or to archival **PDF/A-2b** - in bulk, with a 
 Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, HTML and images, modern and legacy formats alike.
 
 - **All common formats.** DOCX, DOC, ODT, RTF, TXT, HTML, XLSX, XLS, ODS, CSV, PPTX, PPT, ODP, PNG, JPG, TIFF, SVG.
+- **Share links work as they are:** Google Drive, Google Docs, Sheets and Slides, Dropbox and GitHub links from the "Copy link" button (access
+  "Anyone with the link") - no need to build a direct download URL.
 - **PDF/A for archives and e-filing.** One switch produces PDF/A-2b, the format courts, tax portals and archives ask for.
 - **Faithful layout.** LibreOffice with metric-compatible fonts (Calibri, Cambria, Arial, Times New Roman, Courier
   equivalents) keeps line and page breaks; Cyrillic, Greek and most Latin scripts are covered.

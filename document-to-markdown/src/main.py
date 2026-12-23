@@ -15,6 +15,7 @@ import httpx
 from apify import Actor
 
 from .convert import ConversionError, chunk_markdown, convert, detect_ext, extract_tables
+from .links import direct_url, file_name, google_busy, not_shared
 
 EVENT_PAGE = 'page'
 EVENT_OCR_PAGE = 'ocr-page'
@@ -40,7 +41,9 @@ def _is_public_host(host: str) -> bool:
 
 async def _download(client: httpx.AsyncClient, url: str, dest: str) -> tuple[str, str]:
     """Returns (file name hint, content type). Redirects are followed by hand so every hop is checked."""
-    for _ in range(MAX_REDIRECTS + 1):
+    url = direct_url(url)
+    waits = [2, 5, 10]
+    for _ in range(MAX_REDIRECTS + 1 + len(waits)):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname:
             raise ConversionError('only http(s) URLs are supported')
@@ -51,10 +54,19 @@ async def _download(client: httpx.AsyncClient, url: str, dest: str) -> tuple[str
             await resp.aclose()
             url = urllib.parse.urljoin(url, resp.headers['location'])
             continue
+        h = resp.headers
+        if waits and google_busy(url, resp.status_code, h.get('content-type', ''), h.get('content-disposition', '')):
+            await resp.aclose()
+            await asyncio.sleep(waits.pop(0))
+            continue
         break
     else:
         raise ConversionError('too many redirects')
     async with contextlib.aclosing(resp) as r:
+        disposition = r.headers.get('content-disposition', '')
+        problem = not_shared(str(r.url), r.status_code, r.headers.get('content-type', ''), disposition)
+        if problem:
+            raise ConversionError(problem)
         if r.status_code >= 400:
             raise ConversionError(f'download failed: HTTP {r.status_code}')
         size = 0
@@ -64,13 +76,7 @@ async def _download(client: httpx.AsyncClient, url: str, dest: str) -> tuple[str
                 if size > MAX_DOWNLOAD_BYTES:
                     raise ConversionError(f'file is larger than {MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB')
                 f.write(chunk)
-        name = ''
-        cd = r.headers.get('content-disposition', '')
-        if 'filename=' in cd:
-            name = cd.split('filename=')[-1].strip('"\' ;')
-        if not name:
-            name = os.path.basename(urllib.parse.unquote(str(r.url.path)))
-        return name, r.headers.get('content-type', '')
+        return file_name(disposition, str(r.url.path)), r.headers.get('content-type', '')
 
 
 def _sources(inp: dict) -> list[str]:

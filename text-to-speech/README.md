@@ -19,9 +19,13 @@ subtitles. Neural voices run inside the Actor: no API key, no account elsewhere,
 
 ## Features
 
-- **37 neural voices in 23 languages:** Ukrainian, US and UK English, German, French, Spanish, Italian, Polish,
+- **38 neural voices in 23 languages:** Ukrainian, US and UK English, German, French, Spanish, Italian, Polish,
   Portuguese, Dutch, Czech, Russian, Romanian, Finnish, Hungarian, Slovak, Swedish, Danish, Greek, Latvian, Slovenian,
   Chinese, Persian, Vietnamese.
+- **Share links work as they are:** Google Drive and Google Docs, Dropbox and GitHub links from the "Copy link" button (access
+  "Anyone with the link") - no need to build a direct download URL.
+- **Your own pronunciations:** a list of names, brands and terms with the way to say them, also the stress in Ukrainian
+  words.
 - **Speed control** 0.5×-2×, natural pauses between sentences and paragraphs.
 - **Delivery:** "Lively" (more varied intonation) or "Standard" (even and calm); "Auto" uses Lively for Ukrainian.
 - **Audiobooks, podcasts, e-learning, accessibility:** long texts (up to 1,000,000 characters per item) are read
@@ -34,7 +38,6 @@ subtitles. Neural voices run inside the Actor: no API key, no account elsewhere,
   "text": "Hello! This is a natural-sounding neural voice.",
   "sources": [{ "url": "https://example.com/article.pdf" }],
   "voice": "en_US-john-medium",
-  "speed": 1.12,
   "style": "auto",
   "format": "mp3",
   "subtitles": true
@@ -46,8 +49,9 @@ subtitles. Neural voices run inside the Actor: no API key, no account elsewhere,
 | `text` | Text to read; blank lines separate paragraphs |
 | `sources` | Links to TXT, Markdown, HTML, PDF or DOCX files - one audio file each. Files in your own Apify key-value store work too: set the store's access to "Anyone with ID can read" and use `https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>` (the Actor runs with limited permissions and does not use your token). |
 | `voice` | Voice ID from the table below |
-| `speed` | 0.5-2; default 1.12 (smoother, fewer hesitations than the voice's own pace 1.0) |
-| `style` | `auto` (default), `lively` or `standard` |
+| `speed` | 0.5-2; empty = the best pace for the voice: 1.17 for `uk_UA-mykyta-medium`, 1.12 for the others |
+| `pronunciations` | Your own dictionary, `"word = how to say it"`: `["Nova Poshta = Нова Пошта", "SQL = sequel"]`. For Ukrainian, `+` before the stressed vowel: `"замок = з+амок"`. Subtitles keep the original spelling |
+| `style` | `auto` (default), `lively` or `standard`; `uk_UA-mykyta-medium` has its own delivery |
 | `format` | `mp3` (64 kbit/s), `wav`, `ogg` (Opus) |
 | `subtitles` | Also return `.srt` and `.vtt` |
 | `maxCharactersPerItem` | Longer texts are cut; ~750-900 characters ≈ 1 minute of speech |
@@ -56,7 +60,7 @@ subtitles. Neural voices run inside the Actor: no API key, no account elsewhere,
 
 | Language | Voice IDs |
 |---|---|
-| Ukrainian | `uk_UA-tetiana-high`, `uk_UA-mykyta-high`, `uk_UA-oleksa-high` |
+| Ukrainian | `uk_UA-mykyta-medium` (recommended: fast, the most even pace), `uk_UA-mykyta-high`, `uk_UA-tetiana-high`, `uk_UA-oleksa-high` |
 | English (US) | `en_US-ljspeech-high`, `en_US-john-medium`, `en_US-kristin-medium`, `en_US-bryce-medium`, `en_US-norman-medium`, `en_US-joe-medium` |
 | English (UK) | `en_GB-cori-high`, `en_GB-alba-medium` |
 | German | `de_DE-thorsten-high`, `de_DE-kerstin-low` |

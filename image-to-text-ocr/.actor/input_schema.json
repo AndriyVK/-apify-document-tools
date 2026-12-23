@@ -6,7 +6,7 @@
         "sources": {
             "title": "Image or PDF URLs",
             "type": "array",
-            "description": "Public URLs of images (PNG, JPG, WebP, TIFF incl. multi-page, GIF, BMP, HEIC/HEIF, AVIF) or scanned PDFs. Each image or PDF page is one result. Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
+            "description": "Public URLs of images (PNG, JPG, WebP, TIFF incl. multi-page, GIF, BMP, HEIC/HEIF, AVIF) or scanned PDFs. Each image or PDF page is one result. Share links from Google Drive, Dropbox and GitHub work as they are (set access to \"Anyone with the link\"). Files in your own Apify key-value store work too: set the store's access to \"Anyone with ID can read\" and use https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>.",
             "editor": "requestListSources",
             "prefill": [
                 {
