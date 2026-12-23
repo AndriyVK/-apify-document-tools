@@ -44,7 +44,7 @@ def direct_url(url: str) -> str:
 
 
 def not_shared(url: str, status: int, content_type: str, disposition: str) -> str | None:
-    """Google answers with a web page instead of the file: why, and what the user can do about it."""
+    """Google or Dropbox answers with a web page instead of the file: why, and what the user can do about it."""
     host = (urllib.parse.urlparse(url).hostname or '').lower()
     if host == 'accounts.google.com':
         return 'the Google file is private: open Share and set "Anyone with the link" to Viewer'
@@ -56,6 +56,9 @@ def not_shared(url: str, status: int, content_type: str, disposition: str) -> st
             return (f'Google has no such public file (HTTP {status}): check that it still exists and that Share is '
                     'set to "Anyone with the link"')
         return f'Google Drive did not answer (HTTP {status}): try again later'
+    if (host == 'dropbox.com' or host.endswith('.dropbox.com')) and not disposition and (
+            status >= 400 or content_type.startswith('text/html')):   # a deleted file: its page comes with HTTP 200
+        return 'Dropbox has no such public file: check that it still exists and that the link is open to anyone'
     return None
 
 

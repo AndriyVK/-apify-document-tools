@@ -46,3 +46,9 @@ def test_busy():
 def test_advice():
     assert 'private' in s('https://accounts.google.com/v3/signin', 200, 'text/html', '')
     assert 'copy' in s(G, 200, 'text/html; charset=utf-8', '') and 'no such' in s(G, 404, 'text/html', '')
+
+
+def test_dropbox_page():
+    assert s('https://www.dropbox.com/scl/fi/x/a.pdf?dl=1', 200, 'text/html; charset=utf-8', '')
+    assert not s('https://uc1.dl.dropboxusercontent.com/cd/0/get/x', 200, 'application/binary', 'attachment; filename="a.pdf"')
+    assert not s('https://uc1.dl.dropboxusercontent.com/x', 200, 'text/html', 'attachment; filename="page.html"')
