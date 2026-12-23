@@ -120,6 +120,8 @@ maximum charge per run.
 
 ## Guides
 
+- [DOCX or PDF to MP3 with subtitles - a Ukrainian voice by API](https://andriyvk.github.io/docx-to-mp3-ukrainian-voice-subtitles/)
+  ([українською](https://andriyvk.github.io/uk/ozvuchka-docx-pdf-mp3-subtytry/))
 - [Ukrainian text to speech by API - natural voices, MP3 and subtitles](https://andriyvk.github.io/ukrainian-text-to-speech-api/)
 - [MCP server for document and media tools - OCR, PDF and audio tools for Claude or Cursor](https://andriyvk.github.io/mcp-document-tools-for-ai-agents/)
 

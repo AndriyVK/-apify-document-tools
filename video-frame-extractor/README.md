@@ -100,6 +100,8 @@ your maximum charge per run.
 
 ## Guides
 
+- [Frames from a TikTok link for AI analysis - one API call, scene by scene](https://andriyvk.github.io/tiktok-video-frames-for-ai/)
+  ([українською](https://andriyvk.github.io/uk/kadry-z-tiktok-dlia-shi/))
 - [Video frames for thumbnails, AI vision and n8n - 4 Apify tools compared on the same video](https://andriyvk.github.io/video-frames-thumbnails-ai-n8n-compared/)
   ([українською](https://andriyvk.github.io/uk/kadry-z-video-praktyka-porivniannia/))
 - [Extract frames from video by API - scene detection, blank frame skipping and a free contact sheet](https://andriyvk.github.io/extract-frames-from-video-api/)
