@@ -140,16 +140,17 @@ def extract_text(path: str, name: str, ctype: str) -> str:
     ext = os.path.splitext(name or '')[1].lower()
     if head.startswith(b'%PDF'):
         import pypdfium2 as pdfium
+
+        from .pdf_text import pdf_text
         try:
             pdf = pdfium.PdfDocument(path)
         except pdfium.PdfiumError as e:
             raise TtsError('the PDF is damaged or password-protected') from e
-        text = '\n\n'.join(p.get_textpage().get_text_range() for p in pdf)
+        text = pdf_text(pdf)
         pdf.close()
         if len(text.strip()) < 20:
             raise TtsError('the PDF has no text layer (scanned?) — OCR it first')
-        # Lines inside a paragraph are joined; blank lines and lines ending a sentence keep breaks
-        return re.sub(r'(?<![.!?:;\n])\r?\n(?!\s*\n)', ' ', text)
+        return text
     if head.startswith(b'PK') and (ext == '.docx' or 'officedocument' in ctype):
         try:
             with zipfile.ZipFile(path) as z:

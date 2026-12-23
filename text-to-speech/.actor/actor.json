@@ -2,7 +2,7 @@
     "actorSpecification": 1,
     "name": "text-to-speech",
     "title": "Text to Speech (TTS): PDF, DOCX→MP3 + Subtitles, Ukrainian +22",
-    "description": "Text to speech (TTS) and AI voice generator, neural voices licensed for commercial use: text, PDF, Word and Google Docs to MP3/WAV/OGG with SRT/VTT subtitles. 38 voices, 23 languages incl. Ukrainian (3 voices), Russian, Polish, German, English, Spanish. Speech synthesis, no API key.",
+    "description": "Text to speech (TTS) and AI voice generator, neural voices licensed for commercial use: text, PDF, Word and Google Docs to MP3/WAV/OGG with SRT/VTT subtitles. 38 voices, 23 languages incl. Ukrainian (4 voices), Russian, Polish, German, English, Spanish. Speech synthesis, no API key.",
     "version": "0.1",
     "buildTag": "latest",
     "input": "./input_schema.json",

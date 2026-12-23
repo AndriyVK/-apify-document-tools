@@ -3,7 +3,7 @@
 Turn text, articles, PDFs and Word documents into natural-sounding speech - MP3, WAV or OGG - with SRT and VTT
 subtitles. Neural voices run inside the Actor: no API key, no account elsewhere, no per-character fees.
 
-**Listen first:** [Ukrainian - Mykyta (recommended)](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-uk_UA-mykyta-high.mp3) · [Ukrainian - Tetiana](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-uk_UA-tetiana-high.mp3) ·
+**Listen first:** [Ukrainian - Mykyta (recommended)](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-uk_UA-mykyta-medium.mp3) · [Ukrainian - Tetiana](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-uk_UA-tetiana-high.mp3) ·
 [English HQ - LJSpeech](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-en_US-ljspeech-high.mp3) · [English fast - John](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-en_US-john-medium.mp3) ·
 [German - Thorsten](https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/tts-sample-de_DE-thorsten-high.mp3)
 
@@ -12,7 +12,7 @@ subtitles. Neural voices run inside the Actor: no API key, no account elsewhere,
 | | This Actor | Typical alternatives |
 |---|---|---|
 | **Commercial use** | Every voice is CC0, public domain, Apache 2.0 or CC BY 4.0 - safe for YouTube, courses, ads and client work | Many free voices are "non-commercial only" (CC BY-NC); unofficial Edge or Google voices may break those services' terms |
-| **Ukrainian** | 3 natural high-quality Ukrainian voices (українська озвучка тексту), word stress from a Ukrainian dictionary, lively intonation | Rarely offered at all; open voices often stress Ukrainian words wrongly |
+| **Ukrainian** | 4 natural Ukrainian voices (українська озвучка тексту), word stress from a Ukrainian dictionary, lively intonation | Rarely offered at all; open voices often stress Ukrainian words wrongly |
 | **Documents in** | PDF, DOCX, HTML, Markdown, TXT - menus, scripts and Markdown symbols skipped | Plain text only; you copy and clean the text yourself |
 | **Subtitles** | SRT + VTT timed per sentence, free | Extra tool or extra fee |
 | **Cost** | Per minute of audio; no API key or subscription elsewhere | ElevenLabs-style wrappers need your own paid key and bill per character |
