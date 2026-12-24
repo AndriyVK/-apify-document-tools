@@ -44,6 +44,9 @@ async (maxHeight) => {
 }
 """
 MAX_FULL_HEIGHT = 20000
+# The network of a fresh container can still be settling when the first page opens: such errors go away on a retry
+PASSING_ERRORS = ('ERR_NETWORK_CHANGED', 'ERR_CONNECTION_RESET', 'ERR_CONNECTION_CLOSED', 'ERR_EMPTY_RESPONSE',
+                  'ERR_NETWORK_IO_SUSPENDED', 'ERR_INTERNET_DISCONNECTED')
 
 
 class ShotError(Exception):
@@ -59,6 +62,17 @@ def device_options(playwright, device: str, width: int, height: int, dark: bool)
     opts['color_scheme'] = 'dark' if dark else 'light'
     opts['ignore_https_errors'] = True
     return opts
+
+
+async def _open(page, url: str, wait_until: str):
+    """page.goto with up to two more attempts after a passing network error."""
+    for pause in (1, 3, None):
+        try:
+            return await page.goto(url, wait_until=wait_until)
+        except PlaywrightError as e:
+            if pause is None or not any(x in str(e) for x in PASSING_ERRORS):
+                raise
+        await asyncio.sleep(pause)
 
 
 async def capture(browser: Browser, ctx_opts: dict, target: dict, opts: dict,
@@ -86,7 +100,7 @@ async def capture(browser: Browser, ctx_opts: dict, target: dict, opts: dict,
         status = None
         if 'url' in target:
             try:
-                resp = await page.goto(target['url'], wait_until=opts['waitUntil'])
+                resp = await _open(page, target['url'], opts['waitUntil'])
             except PlaywrightError as e:
                 if blocked and blocked[0].split('#')[0] == target['url'].split('#')[0]:
                     raise ShotError('the URL points to a private address') from e

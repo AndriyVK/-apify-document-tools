@@ -1,6 +1,7 @@
 """Creates or updates the Actor on Apify from this folder and builds it.
 
-Usage: python tools/deploy.py [--no-build]
+Usage: python tools/deploy.py [--no-build] [--tag test]
+--tag test builds under the "test" tag: the public "latest" build stays as it is until a build is tagged latest.
 Auth: APIFY_TOKEN env var, or none when a proxy adds the Authorization header (Claude cloud network secret).
 The Actor is created private; publishing in the Store is a separate, manual step.
 """
@@ -14,7 +15,7 @@ import urllib.request
 API = 'https://api.apify.com/v2'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Everything the build needs: Docker files, README, Actor definition and Python sources
-FILES = sorted(['Dockerfile', '.dockerignore', 'requirements.txt', 'README.md']
+FILES = sorted(['Dockerfile', '.dockerignore', 'requirements.txt', 'README.md', 'fonts.conf']
                + [f'.actor/{f}' for f in os.listdir(os.path.join(ROOT, '.actor')) if f.endswith('.json')]
                + [f'src/{f}' for f in os.listdir(os.path.join(ROOT, 'src')) if f.endswith('.py')])
 
@@ -62,11 +63,12 @@ def main():
         print(f"updated {me['username']}/{meta['name']} ({act['id']}) version {version}")
     if '--no-build' in sys.argv:
         return
-    build = call('POST', f"/acts/{act['id']}/builds?version={version}&tag=latest&waitForFinish=60")
+    tag = sys.argv[sys.argv.index('--tag') + 1] if '--tag' in sys.argv else 'latest'
+    build = call('POST', f"/acts/{act['id']}/builds?version={version}&tag={tag}&waitForFinish=60")
     while build['status'] in ('READY', 'RUNNING'):
         time.sleep(15)
         build = call('GET', f"/actor-builds/{build['id']}?waitForFinish=60")
-    print(f"build {build['buildNumber']}: {build['status']} "
+    print(f"build {build['buildNumber']} [{tag}]: {build['status']} "
           f"({build.get('stats', {}).get('computeUnits', 0):.3f} CU)")
     if build['status'] != 'SUCCEEDED':
         print(raw(f"/logs/{build['id']}")[-4000:])

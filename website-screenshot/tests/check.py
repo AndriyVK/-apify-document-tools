@@ -28,6 +28,7 @@ PAGES = {
     '/embeds-private.html': """<html><body style="background:#0f0"><img src="http://10.0.0.1/x.png">
         <img src="http://169.254.169.254/latest/meta-data/"></body></html>""",
 }
+FLAKY = {'left': 1}      # /flaky.html drops the first connection
 PRIVATE = {'10.0.0.1', '169.254.169.254', 'private.test'}
 
 
@@ -37,6 +38,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             buf = io.BytesIO()
             Image.new('RGB', (1, 1), 'white').save(buf, 'PNG')
             body, ctype = buf.getvalue(), 'image/png'
+        elif self.path == '/flaky.html' and FLAKY.pop('left', None):
+            self.close_connection = True      # no answer at all: the browser reports an empty response
+            return
+        elif self.path == '/flaky.html':
+            body, ctype = b'<title>ok</title>', 'text/html'
         elif self.path in PAGES:
             body, ctype = PAGES[self.path].encode(), 'text/html'
         else:
@@ -102,6 +108,13 @@ async def main():
         pdf = pdfium.PdfDocument(r['data'])
         check('pdf A4, several pages', r['data'][:4] == b'%PDF' and len(pdf) >= 3
               and abs(pdf[0].get_width() - 595) < 2, f'{len(pdf)} pages, width {pdf[0].get_width():.0f}')
+        fonts = ''.join(f'<p style="font-family:{f}">API 123 Привіт <b>API Привіт</b></p>' for f in
+                        ('system-ui', 'ui-monospace', 'sans-serif', 'serif', 'monospace', 'Roboto, sans-serif'))
+        data = (await shot({'html': '<meta charset="utf-8">' + fonts}, {**OPTS, 'format': 'pdf'}))['data']
+        check('Latin and Cyrillic in the same font', b'Liberation' in data and not any(
+            f in data for f in (b'Loma', b'Tlwg', b'Kinnari')), 'run in the Actor image' if b'Loma' in data else '')
+        r = await shot({'url': base + '/flaky.html'}, OPTS)
+        check('passing network error -> retry', r['title'] == 'ok' and r['status'] == 200 and not FLAKY)
         mob = device_options(pw, 'mobile', 0, 0, False)
         r = await capture(browser, mob, {'url': base + '/long.html'}, {**OPTS, 'fullPage': False}, host_ok)
         check('mobile iPhone 15 Pro (393 css px x3)', img(r).width == 1179, str(img(r).size))
