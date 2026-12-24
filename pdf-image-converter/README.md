@@ -73,6 +73,10 @@ A file that cannot be downloaded or opened gets an `error` field instead and is 
 Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. Merging and ZIP are free. The run stops before it would exceed
 your maximum charge per run.
 
+## Guides
+
+- [PDF catalogue and HEIC photos from an iPhone to JPG in one run](https://andriyvk.github.io/uk/pdf-kataloh-heic-u-foto-dlia-mahazynu/) (in Ukrainian)
+
 ## Related Actors
 
 - [Office to PDF & PDF/A](https://apify.com/ai_admin/office-to-pdf) - Word, Excel, PowerPoint, HTML → PDF/PDF-A

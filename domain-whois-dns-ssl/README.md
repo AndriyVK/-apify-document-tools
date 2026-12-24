@@ -78,6 +78,10 @@ checks (MX/SPF/DMARC), lead research and SEO.
 
 Plus a start fee of $0.0005 per run (charged per GB of run memory, minimum one; the default 512 MB counts as one), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
+## Guides
+
+- [Domain, certificate and mail of an online shop - all addresses in one run](https://andriyvk.github.io/uk/perevirka-domeniv-sertyfikativ-mahazynu/) (in Ukrainian)
+
 ## Related Actors
 
 - [Website Screenshot & URL/HTML to PDF](https://apify.com/ai_admin/website-screenshot) - see how the sites look

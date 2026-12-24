@@ -90,6 +90,10 @@ does not load at all gets an `error` field instead and is **not charged**.
 
 Plus a start fee of $0.005 per run ($0.0025 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
+## Guides
+
+- [Page screenshots and price tags of a shop - PDF and PNG through the API](https://andriyvk.github.io/uk/znimky-storinok-tsinnyky-pdf-mahazynu/) (in Ukrainian)
+
 ## Related Actors
 
 - [Office to PDF & PDF/A](https://apify.com/ai_admin/office-to-pdf) - Word, Excel, PowerPoint, HTML files → PDF/PDF-A
