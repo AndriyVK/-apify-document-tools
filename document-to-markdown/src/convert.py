@@ -20,6 +20,10 @@ import pypdfium2 as pdfium
 import pytesseract
 from PIL import Image, ImageFilter, ImageOps
 
+from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
+                      join_words, looks_like_heading, regions)
+from .ruled import is_chart, plain_tables, ruled_tables
+
 PDF_EXT = {'.pdf'}
 IMAGE_EXT = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp', '.gif'}
 SHEET_EXT = {'.xlsx', '.xlsm'}
@@ -179,13 +183,16 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
             pages, removed = _crop_headers_footers(pages)
             if removed:
                 res.warnings.append(f'removed {removed} repeated header/footer or page-number lines')
+        cleaned = [clean_chars(p) for p in pages]
+        pages = [p for p, _, _ in cleaned]
         body_size = _body_font_size(pages)
-        parts, ocr_texts = [], []
+        parts, ocr_texts, unreadable, texts = [], [], [], False
         doc = None
-        for idx, page in zip(wanted, pages):
+        for idx, page, (_, sideways, unknown) in zip(wanted, pages, cleaned):
             n = idx + 1
             text_md = '' if ocr_mode == 'always' else _pdf_page_markdown(page, body_size)
-            need_ocr = ocr_mode == 'always' or (ocr_mode == 'auto' and _looks_scanned(page, text_md))
+            need_ocr = ocr_mode == 'always' or (ocr_mode == 'auto' and (
+                _looks_scanned(page, text_md) or unknown > max(len(page.chars) * 3, MIN_TEXT_CHARS)))
             if page_budget and not page_budget(0 if need_ocr else 1, 1 if need_ocr else 0):
                 res.warnings.append(f'stopped at page {n}: maximum charge per run reached')
                 break
@@ -199,6 +206,13 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
                 res.ocr_pages += 1
             else:
                 res.page_count += 1
+                if unknown:
+                    unreadable.append(n)
+                if sideways:
+                    text_md = sideways + '\n\n' + text_md.strip()
+                if parts and texts and text_md and _continues(parts[-1], text_md.strip()):
+                    text_md = f'{parts.pop()} {text_md.strip()}'     # a sentence that goes on on the next page
+            texts = not need_ocr
             parts.append(text_md.strip())
         if doc is not None:
             doc.close()
@@ -208,7 +222,11 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
             parts[i] = text
         if removed:
             res.warnings.append(f'removed {removed} repeated header/footer lines from scanned pages')
-    res.markdown = '\n\n'.join(p for p in parts if p) + '\n'
+    if unreadable:
+        res.warnings.append('some characters have no code in the PDF font and were left out on page(s) '
+                            + ', '.join(map(str, unreadable[:20])) + (' and more' if len(unreadable) > 20 else '')
+                            + '; use OCR mode "always" if you need them')
+    res.markdown = drop_stray_sections(join_words('\n\n'.join(p for p in parts if p))) + '\n'
     return res
 
 
@@ -302,24 +320,72 @@ def _body_font_size(pages) -> float:
 
 
 def _pdf_page_markdown(page, body_size: float) -> str:
-    """Text regions between tables (top to bottom) with tables rendered as Markdown."""
+    """Text regions between tables (top to bottom) with tables rendered as Markdown; two columns are read in turn."""
     try:
         tables = sorted(page.find_tables(TABLE_SETTINGS), key=lambda t: t.bbox[1])
     except Exception:  # noqa: BLE001
         tables = []
-    out, top = [], 0
+    try:
+        words = page.extract_words(**TEXT_TOL)
+        extra = ruled_tables(page, words, [t.bbox for t in tables])
+        tables = sorted([t for t in tables if not any(_inside(t.bbox, e.bbox) for e in extra)] + extra,
+                        key=lambda t: t.bbox[1])
+        boxes = regions(page, tables, words)
+        if len(boxes) == 1:      # beside another column the lines of a table cannot be told from its lines
+            tables = sorted(tables + plain_tables(words, [t.bbox for t in tables]), key=lambda t: t.bbox[1])
+    except Exception:  # noqa: BLE001 - an odd page is read as before, line by line
+        boxes = [(0, 0, page.width, page.height, False)]
+    bold_body = sum(1 for c in page.chars if BOLD.search(c['fontname'])) * 2 > len(page.chars)
+    out = []
+    for x0, top, x1, bottom, column in boxes:
+        inner = [t for t in tables if len(boxes) == 1 or (x0 <= (t.bbox[0] + t.bbox[2]) / 2 <= x1
+                                                          and top <= (t.bbox[1] + t.bbox[3]) / 2 <= bottom)]
+        text = _box_markdown(page, x0, top, x1, bottom, inner, body_size, column, bold_body)
+        if column and out and text and _continues(out[-1], text):
+            text = f"{out.pop()} {text}"
+        out.append(text)
+    return '\n\n'.join(p for p in out if p.strip())
+
+
+def _inside(a, b) -> bool:
+    return a[0] >= b[0] - 5 and a[2] <= b[2] + 5 and a[1] >= b[1] - 5 and a[3] <= b[3] + 5
+
+
+def _continues(before: str, after: str) -> bool:
+    """A sentence that goes on at the top of the next column."""
+    last, first = before.rsplit('\n\n', 1)[-1], after.split('\n\n', 1)[0]
+    return not re.match(r'[#|\-]', last) and last[-1:] not in '.!?:;' and first[:1].islower()
+
+
+def _box_markdown(page, x0, top, x1, end, tables, body_size, column, bold_body) -> str:
+    out = []
+
+    def text(source, y0, y1):
+        if y1 - y0 >= 1:
+            out.append(_region_text(source, y0, y1, body_size, x0, x1, column, bold_body))
+
+    bands = []      # tables at the same height
     for t in tables:
-        x0, t_top, x1, t_bottom = t.bbox
-        if t_top > top:
-            out.append(_region_text(page, top, t_top, body_size))
         rows = t.extract(**TEXT_TOL)
-        if rows and len(rows) >= 2 and max(len(r) for r in rows) >= 2:
-            out.append(table_to_markdown(rows))
-        else:  # one-cell "table" (a frame around text): keep it as text
-            out.append(_region_text(page, t_top, t_bottom, body_size))
-        top = max(top, t_bottom)
-    if top < page.height:
-        out.append(_region_text(page, top, page.height, body_size))
+        real = bool(rows) and len(rows) >= 2 and max(len(r) for r in rows) >= 2 and not is_chart(page, t.bbox)
+        filled = real and any((c or '').strip() for r in rows for c in r)      # empty boxes: a diagram, blank fields
+        if bands and t.bbox[1] < bands[-1][1] - 1:
+            bands[-1][1] = max(bands[-1][1], t.bbox[3])
+        else:
+            bands.append([t.bbox[1], t.bbox[3], []])
+        if filled:
+            bands[-1][2].append((t.bbox, rows))
+    for b_top, b_bottom, group in bands:
+        text(page, top, b_top)
+        boxes = [b for b, _ in group]
+        # What stands beside a table, or in a frame or a chart (one-cell "tables"), is text
+        text(page.filter(lambda o: o.get('object_type') != 'char' or not any(
+            b[0] <= (o['x0'] + o['x1']) / 2 <= b[2] and b[1] <= (o['top'] + o['bottom']) / 2 <= b[3] for b in boxes))
+            if boxes else page, max(top, b_top), b_bottom)
+        out += [table_to_markdown(rows) for b, rows in group
+                if not any(o is not b and _inside(b, o) and not _inside(o, b) for o in boxes)]
+        top = max(top, b_bottom)
+    text(page, top, end)
     return '\n\n'.join(p for p in out if p.strip())
 
 
@@ -329,15 +395,26 @@ def _pdf_page_markdown(page, body_size: float) -> str:
 TEXT_TOL = {'x_tolerance_ratio': 0.15}
 TABLE_SETTINGS = {'text_x_tolerance_ratio': 0.15}
 
-BULLET = re.compile(r'^[•●▪◦\-–*]\s+')
+BROKEN = re.compile(r'[^\W\d_]-$')
+# U+F0B7 and its neighbours are the bullets of the Symbol and Wingdings fonts (Word, LibreOffice)
+BULLET = re.compile(r'^(?:[•●▪◦\-–*]\s+|[\uf0b7\uf0a7\uf0d8\uf0fc\uf076\uf0a8\uf06e]\s*)')
 NUMBERED = re.compile(r'^(\d{1,3})[.)]\s+')
 
 
-def _region_text(page, top, bottom, body_size) -> str:
+def _soft(text: str) -> str:
+    return text + HYPHEN if BROKEN.search(text) else text
+
+
+def _next_line(a, b) -> bool:
+    """b follows a without extra space between them."""
+    return b['top'] - a['bottom'] < (a['bottom'] - a['top']) * 0.8
+
+
+def _region_text(page, top, bottom, body_size, x0=0, x1=None, column=False, bold_body=False) -> str:
     bottom = min(bottom, page.height)
     if bottom - top < 1:
         return ''
-    region = page.crop((0, max(0, top), page.width, bottom), strict=False)
+    region = page.crop((x0, max(0, top), x1 or page.width, bottom), strict=False)
     lines = region.extract_text_lines(return_chars=True, strip=True, **TEXT_TOL)
     md, para = [], []
 
@@ -346,25 +423,53 @@ def _region_text(page, top, bottom, body_size) -> str:
             md.append(' '.join(para))
             para.clear()
 
+    left = statistics.median(ln['x0'] for ln in lines) if lines else 0
+    usual = statistics.median(b['top'] - a['bottom'] for a, b in zip(lines, lines[1:])) if len(lines) > 4 else 0
+    prev = last = heading = item = title = None
     for ln in lines:
         text = ln['text'].strip()
         if not text:
             continue
+        if para and prev:   # a new paragraph: extra space above, an indent after a finished sentence, a caption
+            height = prev['bottom'] - prev['top']
+            if (ln['top'] - prev['bottom'] > max(height * 0.8, usual + height * 0.5) or CAPTION.match(text)
+                    or height * 0.6 < ln['x0'] - left < height * 3 and para[-1][-1:] in '.!?:'):
+                flush()
+        prev = ln
         size = statistics.median(c['size'] for c in ln['chars']) if ln['chars'] else body_size
-        if size >= body_size * 1.45 and len(text) < 120:
+        level = heading_level(ln, bold_body)
+        wrapped, heading, item, last_item = heading, None, None, item
+        large, title = title, None
+        big = 1 if size >= body_size * 1.45 else 2 if size >= body_size * 1.15 else 0
+        if len(text) >= 120 or big and not looks_like_heading(ln):
+            big = 0
+        if big and large and abs(large[1] - size) < size * 0.03 and _next_line(last, ln) and len(md[-1]) < 180 \
+                and not SECTION.match(text):
+            md[-1] += ' ' + _soft(text)      # a title in several lines
+        elif big:
             flush()
-            md.append('# ' + text)
-        elif size >= body_size * 1.15 and len(text) < 120:
+            md.append('#' * (level or big) + ' ' + text)
+        elif level:
             flush()
-            md.append('## ' + text)
+            md.append('#' * level + ' ' + text)
+            heading = ln if ln['x1'] - ln['x0'] > (region.width if column else page.width) * 0.6 else None
+        elif wrapped and is_bold(ln) and _next_line(wrapped, ln) and len(text) < 120:
+            md[-1] += ' ' + text
         elif BULLET.match(text):
             flush()
-            md.append('- ' + BULLET.sub('', text))
+            item = ln
+            md.append('- ' + _soft(BULLET.sub('', text)))
         elif NUMBERED.match(text):
             flush()
-            md.append(NUMBERED.sub(r'\1. ', text))
+            item = ln
+            md.append(_soft(NUMBERED.sub(r'\1. ', text)))
+        elif last_item and _next_line(last, ln) and ln['x0'] > last_item['x0'] + size * 0.5:
+            item = last_item       # the next line of a list item stands to the right of its bullet
+            md[-1] += ' ' + _soft(text)
         else:
-            para.append(text)
+            para.append(_soft(text))
+        title = (ln, size) if big else None
+        last = ln
     flush()
     return '\n\n'.join(md)
 
@@ -553,6 +658,13 @@ def _segments(idx: np.ndarray, gap: int = 2) -> list[tuple[int, int]]:
     return out
 
 
+def _apart(lines: list[int], least: int = 12) -> list[int]:
+    """Rules at least `least` pixels from the one before (a millimetre at 300 dpi)."""
+    out = lines[:1]
+    out += [v for i, v in enumerate(lines) if i and v - lines[i - 1] >= least]
+    return out
+
+
 def _find_grids(img: Image.Image) -> list[tuple[list[int], list[int]]]:
     """Ruled tables as (row line y's, column line x's), top to bottom. Empty when there is no full grid."""
     ink = np.asarray(img) < GRID_DARK
@@ -589,6 +701,9 @@ def _find_grids(img: Image.Image) -> list[tuple[list[int], list[int]]]:
         full = np.flatnonzero(box.mean(axis=0) >= 0.9)
         cols = [left + (c0 + c1) // 2 for c0, c1 in _segments(full) if c1 - c0 <= 12]
         if len(cols) < GRID_MIN_COLS + 1 or cols[0] > x0 + 15 or cols[-1] < x1 - 15:
+            continue
+        rows, cols = _apart(rows), _apart(cols)     # a chart's hatching or a double rule leaves no room for text
+        if len(rows) < GRID_MIN_ROWS + 1 or len(cols) < GRID_MIN_COLS + 1:
             continue
         used.update(group)
         grids.append((rows, cols))
@@ -1149,6 +1264,18 @@ def extract_tables(md: str) -> list[list[list[str]]]:
     return tables
 
 
+def _pieces(block: str, size: int):
+    """A block longer than `size` is cut at the end of a line, a sentence or a word, not in the middle of a word."""
+    while len(block) > size:
+        part = block[:size + 1]
+        ends = [part.rfind('\n'), max(part.rfind(e) for e in ('. ', '! ', '? ')) + 1, part.rfind(' ')]
+        cut = next((e for e in ends if e > size // 2), 0) or size
+        yield block[:cut].rstrip()
+        block = block[cut:].lstrip()
+    if block:
+        yield block
+
+
 def chunk_markdown(md: str, size: int) -> list[dict]:
     """Split on blank lines into chunks of at most ~size characters, each carrying its nearest heading."""
     chunks, buf, buf_heading, heading = [], [], '', ''
@@ -1158,11 +1285,11 @@ def chunk_markdown(md: str, size: int) -> list[dict]:
             continue
         if block.startswith('#'):
             heading = block.lstrip('#').strip().split('\n')[0]
-        for piece in (block[i:i + size] for i in range(0, len(block), size)):
+        for piece in _pieces(block, size):
             if buf and len('\n\n'.join(buf + [piece])) > size:
                 chunks.append({'heading': buf_heading, 'text': '\n\n'.join(buf)})
                 buf = []
-            if not buf:
+            if not buf or not buf_heading:      # text before the first heading belongs to it
                 buf_heading = heading
             buf.append(piece)
     if buf:

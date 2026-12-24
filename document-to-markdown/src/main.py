@@ -140,6 +140,12 @@ async def main() -> None:
                         Actor.log.warning(f'{url}: {e}')
                         await Actor.push_data(item)
                         continue
+                    except Exception as e:  # noqa: BLE001 - one odd file must not stop the run for the others
+                        failed += 1
+                        item.update(error=f'the document could not be converted ({type(e).__name__}); it is not charged')
+                        Actor.log.exception(f'{url}: unexpected error')
+                        await Actor.push_data(item)
+                        continue
                 md = res.markdown
                 item.update(fileName=name or None, format=ext.lstrip('.'), sourcePages=res.source_pages,
                             textPages=res.page_count, ocrPages=res.ocr_pages, metadata=res.metadata,

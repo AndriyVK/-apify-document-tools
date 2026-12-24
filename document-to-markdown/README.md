@@ -11,6 +11,8 @@ images, DOCX/DOC, XLSX/XLS, PPTX/PPT, ODT/ODS/ODP, RTF and HTML.
   Spanish, Italian, Portuguese, Polish, Dutch and Czech.
 - **Structure kept for LLMs.** Headings (`#`, `##`), lists and tables as Markdown, every table also as JSON rows,
   optional chunks with their nearest heading for vector databases.
+- **Scientific papers.** Two columns are read one after the other, words broken at line ends are joined, indices stay in
+  place, numbered sections become headings, tables with horizontal rules only become Markdown tables.
 
 Spreadsheet cells keep their values exactly: text stays text (`96.50` is not turned into `96.5`), numbers follow the
 cell's number format (`1,234.50`).
