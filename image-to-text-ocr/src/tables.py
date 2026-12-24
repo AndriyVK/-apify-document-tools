@@ -12,6 +12,8 @@ import numpy as np
 import pytesseract
 from PIL import Image, ImageFilter, ImageOps
 
+from .codes import fix_code_columns
+
 
 class ConversionError(Exception):
     pass
@@ -150,6 +152,13 @@ def _segments(idx: np.ndarray, gap: int = 2) -> list[tuple[int, int]]:
     return out
 
 
+def _apart(lines: list[int], least: int = 12) -> list[int]:
+    """Rules at least `least` pixels from the one before (a millimetre at 300 dpi)."""
+    out = lines[:1]
+    out += [v for i, v in enumerate(lines) if i and v - lines[i - 1] >= least]
+    return out
+
+
 def _find_grids(img: Image.Image) -> list[tuple[list[int], list[int]]]:
     """Ruled tables as (row line y's, column line x's), top to bottom. Empty when there is no full grid."""
     ink = np.asarray(img) < GRID_DARK
@@ -186,6 +195,9 @@ def _find_grids(img: Image.Image) -> list[tuple[list[int], list[int]]]:
         full = np.flatnonzero(box.mean(axis=0) >= 0.9)
         cols = [left + (c0 + c1) // 2 for c0, c1 in _segments(full) if c1 - c0 <= 12]
         if len(cols) < GRID_MIN_COLS + 1 or cols[0] > x0 + 15 or cols[-1] < x1 - 15:
+            continue
+        rows, cols = _apart(rows), _apart(cols)     # a chart's hatching or a double rule leaves no room for text
+        if len(rows) < GRID_MIN_ROWS + 1 or len(cols) < GRID_MIN_COLS + 1:
             continue
         used.update(group)
         grids.append((rows, cols))
@@ -304,7 +316,11 @@ def _cyrillic_cells(table, crops, langs: str) -> None:
     if n_cyr < 1.5 * n_lat:
         return
     words = [_wordlist(x) for x in cyr]
-    latin = [(r, c) for r, row in enumerate(table) for c, cell in enumerate(row) if re.search(r'[A-Za-z]', cell)]
+    lat = [x for x in parts if x in _LATIN_LANGS]
+    codes = fix_code_columns(table, lambda cells, latin: [t for t, _ in _read_sheet(
+        [crops[r][c] for r, c in cells], '+'.join(lat if latin else cyr))])
+    latin = [(r, c) for r, row in enumerate(table) for c, cell in enumerate(row)
+             if (r, c) not in codes and re.search(r'[A-Za-z]', cell)]
     if not latin:
         return
     for (r, c), (again, _) in zip(latin, _read_sheet([crops[r][c] for r, c in latin], '+'.join(cyr))):

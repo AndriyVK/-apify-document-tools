@@ -20,6 +20,7 @@ import pypdfium2 as pdfium
 import pytesseract
 from PIL import Image, ImageFilter, ImageOps
 
+from .codes import fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
 from .ruled import is_chart, plain_tables, ruled_tables
@@ -917,7 +918,11 @@ def _cyrillic_cells(table, crops, langs: str) -> None:
     if n_cyr < 1.5 * n_lat:
         return
     words = [_wordlist(x) for x in cyr]
-    latin = [(r, c) for r, row in enumerate(table) for c, cell in enumerate(row) if re.search(r'[A-Za-z]', cell)]
+    lat = [x for x in parts if x in _LATIN_LANGS]
+    codes = fix_code_columns(table, lambda cells, latin: [t for t, _ in _read_sheet(
+        [crops[r][c] for r, c in cells], '+'.join(lat if latin else cyr))])
+    latin = [(r, c) for r, row in enumerate(table) for c, cell in enumerate(row)
+             if (r, c) not in codes and re.search(r'[A-Za-z]', cell)]
     if not latin:
         return
     for (r, c), (again, _) in zip(latin, _read_sheet([crops[r][c] for r, c in latin], '+'.join(cyr))):
@@ -1099,7 +1104,7 @@ def _fix_lookalikes(text: str, langs: str) -> str:
     if not fixes:
         return text
     pattern = re.compile(r'(?<![^\W\d_])(' + '|'.join(map(re.escape, sorted(fixes, key=len, reverse=True)))
-                         + r')(?![^\W\d_])')   # whole words only
+                         + r')(?![^\W\d_]|-?\d)')   # whole words only, not article codes
     return pattern.sub(lambda m: fixes[m.group(1)], text)
 
 
