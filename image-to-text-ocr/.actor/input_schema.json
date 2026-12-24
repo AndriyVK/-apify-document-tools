@@ -137,6 +137,23 @@
             ],
             "default": "auto"
         },
+        "codeAlphabet": {
+            "title": "Alphabet of article codes",
+            "type": "string",
+            "description": "For scanned price lists and invoices read with a Latin and a Cyrillic language together. Letters such as A, B, C look the same in both alphabets, so set this when you know which one your article codes use: they are read more exactly and with fewer warnings.",
+            "editor": "select",
+            "enum": [
+                "auto",
+                "latin",
+                "cyrillic"
+            ],
+            "enumTitles": [
+                "Auto (from the column)",
+                "Latin",
+                "Cyrillic"
+            ],
+            "default": "auto"
+        },
         "autoRotate": {
             "title": "Auto-rotate",
             "type": "boolean",

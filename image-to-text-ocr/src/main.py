@@ -43,6 +43,7 @@ async def main() -> None:
         pages = str(inp.get('pages') or '')
         with_lines = bool(inp.get('includeLines', True))
         with_words = bool(inp.get('includeWords', False))
+        alphabet = str(inp.get('codeAlphabet') or 'auto')
         auto_rotate = bool(inp.get('autoRotate', False))
 
         charging = Actor.get_charging_manager()
@@ -68,7 +69,8 @@ async def main() -> None:
                             rotated = 0
                             if auto_rotate:
                                 img, rotated = await asyncio.to_thread(rotate_upright, img)
-                            res = await asyncio.to_thread(ocr, img, lang, psm, with_words)
+                            res = await asyncio.to_thread(ocr, img, lang, psm, with_words,
+                                                          code_alphabet=alphabet)
                             item = {'url': url, 'fileName': name or None, 'kind': kind, 'page': page,
                                     'totalPages': total, 'languages': langs, **res}
                             if auto_rotate:

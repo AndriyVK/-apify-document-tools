@@ -49,6 +49,7 @@ confidence and position of every line and word.
 | `languages` | Tesseract codes: `eng`, `ukr`, `rus`, `deu`, `fra`, `spa`, `chi_sim`, `jpn`, `ara`… |
 | `pages` | Pages of PDFs and multi-page TIFFs, empty = all |
 | `layout` | `auto` (documents, columns), `single-block`, `single-line`, `sparse` (screenshots, receipts, signs) |
+| `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `autoRotate` | Detect and fix page orientation before OCR |
 | `includeLines` / `includeWords` | Return lines / words with confidence and bounding box |
 
@@ -116,6 +117,12 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~image-to-text-ocr/run-sync-
 
 ## Limits
 
+- Numbers in scanned tables are read twice. Where the two readings differ, both are in `warnings` (`Qty 72 or 12`); a
+  table with fewer rows than lines of text is reported too. A misread letter in a name gives no warning.
+- Article codes in scanned tables: many letters look the same in Latin and Cyrillic (`BK-101`), so a code takes the alphabet
+  of its column. If you know the alphabet, set `codeAlphabet`. Doubtful codes are listed in `warnings`: first those that are
+  probably wrong, then those with characters that look alike, or the whole column when it is most of them. This check needs
+  a Latin and a Cyrillic language together and does not catch every misread letter: compare codes that matter with the scan.
 - Handwriting is recognised poorly; printed text works best. Photos should be in focus, at least ~20 px letter height.
 - Tables without rules are found when they have at least 3 rows and 3 columns with clear gaps between columns.
 - Password-protected PDFs are not supported. Maximum download size is 200 MB per file.

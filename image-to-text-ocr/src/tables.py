@@ -12,7 +12,7 @@ import numpy as np
 import pytesseract
 from PIL import Image, ImageFilter, ImageOps
 
-from .codes import fix_code_columns
+from .codes import TO_CYR, CodeCheck, fix_code_columns
 
 
 class ConversionError(Exception):
@@ -117,7 +117,8 @@ def _has_rule(img: Image.Image) -> bool:
 
 
 def _deskew(img: Image.Image) -> Image.Image:
-    """Rotate by the angle (-3..3 deg, step 0.1) that makes text lines sharpest in the row profile."""
+    """Rotate by the angle (-3..3 deg) that makes text lines and rules sharpest in the row profile. A rough search on
+    a small copy, then an exact one: at 0.1 deg a thin rule across the page already leaves its pixel row."""
     small = img.resize((max(1, img.width // 4), max(1, img.height // 4)), Image.BILINEAR)
     best_angle, best_score = 0.0, -1.0
     for tenth in range(-30, 31):
@@ -127,11 +128,33 @@ def _deskew(img: Image.Image) -> Image.Image:
         score = float(((prof[1:] - prof[:-1]) ** 2).sum())
         if score > best_score:
             best_angle, best_score = a, score
-    if abs(best_angle) < 0.15:
+    exact = _exact_angle(img, best_angle)
+    if abs(exact - best_angle) > 0.02 or not best_angle:
+        best_angle = exact
+    if abs(best_angle) < 0.03:
         return img
     straight = img.rotate(best_angle, resample=Image.BICUBIC, fillcolor=255)
     straight.info['deskew_angle'] = best_angle
     return straight
+
+
+def _exact_angle(img: Image.Image, rough: float) -> float:
+    """The angle near `rough` to about 0.01 deg: the page is cut into vertical strips, their row profiles are shifted
+    as the rotation would shift them and summed up. No image is rotated, so a straight page has no advantage."""
+    ink = (np.asarray(img) < GRID_DARK).astype(np.float32)
+    h, w = ink.shape
+    edges = np.linspace(0, w, min(64, w) + 1).astype(int)
+    strips = np.stack([ink[:, a:b].sum(axis=1) for a, b in zip(edges, edges[1:])])
+    centers, ys = (edges[:-1] + edges[1:]) / 2 - w / 2, np.arange(h, dtype=np.float32)
+
+    def score(angle: float) -> float:
+        shift = np.tan(np.radians(angle)) * centers
+        prof = sum(np.interp(ys + s, ys, strip) for s, strip in zip(shift, strips))
+        return float((np.diff(prof) ** 2).sum())
+
+    for step in (0.05, 0.01):
+        rough = max((rough + k * step for k in range(-4, 5)), key=score)
+    return round(rough, 3)
 
 
 def _runs(mask: np.ndarray, length: int) -> np.ndarray:
@@ -192,6 +215,7 @@ def _find_grids(img: Image.Image) -> list[tuple[list[int], list[int]]]:
         box = tall[top + 3:bottom - 2, left:min(w, x1 + 15)]
         if box.shape[0] < 10:
             continue
+        box = box | np.roll(box, 1, axis=1) | np.roll(box, -1, axis=1)      # a rule may lean by a pixel or two
         full = np.flatnonzero(box.mean(axis=0) >= 0.9)
         cols = [left + (c0 + c1) // 2 for c0, c1 in _segments(full) if c1 - c0 <= 12]
         if len(cols) < GRID_MIN_COLS + 1 or cols[0] > x0 + 15 or cols[-1] < x1 - 15:
@@ -258,20 +282,26 @@ def _read_sheet(cells: list[Image.Image], langs: str) -> list[tuple[str, bool]]:
     return out
 
 
-def _read_table(crops, langs: str) -> list[list[str]]:
+def _has_text(cell: Image.Image) -> bool:
+    """Ink of at least one letter in the cell, not only scan specks or a piece of a rule at its edge."""
+    ink = np.asarray(cell.filter(ImageFilter.MedianFilter(5)))[4:-4, 4:-4] < 128
+    return ink.size > 0 and int(ink.sum()) >= 40
+
+
+def _read_table(crops, langs: str, check: CodeCheck | None = None) -> list[list[str]]:
     """All cells in one call; cells that look misread are read again in one call with scan specks filtered
     out, and only those still in doubt one by one."""
     flat = [c for row in crops for c in row]
     first = _read_sheet(flat, langs)
     texts = [t for t, _ in first]
-    doubt = [k for k, (_, bad) in enumerate(first) if bad]
+    doubt = [k for k, (text, bad) in enumerate(first) if bad or not text and _has_text(flat[k])]
     if doubt:
         again = _read_sheet([flat[k].filter(ImageFilter.MedianFilter(3)) for k in doubt], langs)
         still = []
         for k, (text, bad) in zip(doubt, again):
             old = texts[k]
             same = re.sub(r'\s', '', text) == re.sub(r'\s', '', old)
-            if text and (not bad or (same and text.count(' ') > old.count(' '))):
+            if text and (not bad or not old or (same and text.count(' ') > old.count(' '))):
                 texts[k] = text
             else:
                 still.append(k)
@@ -283,7 +313,11 @@ def _read_table(crops, langs: str) -> list[list[str]]:
     for r, row in enumerate(table):
         for c, cell in enumerate(row):
             row[c] = _gap_thousands(crops[r][c], cell)
-    _cyrillic_cells(table, crops, langs)
+    check = check or CodeCheck()
+    numbers = _check_numbers(table, crops, langs, check)
+    marks, likely = [], set()
+    _cyrillic_cells(table, crops, langs, marks, likely, check.alphabet, numbers)
+    check.add(table, marks, likely)
     return table
 
 
@@ -303,7 +337,8 @@ def _read_cell(cell: Image.Image, langs: str) -> str:
     return text
 
 
-def _cyrillic_cells(table, crops, langs: str) -> None:
+def _cyrillic_cells(table, crops, langs: str, doubts=None, likely=None, alphabet: str = 'auto',
+                    numbers=frozenset()) -> None:
     """With Latin and Cyrillic languages together, a short cell of a Cyrillic table is often read as Latin
     ('шт.' -> 'LUT.', 'М500' -> 'M500'). Such a cell is read again with the Cyrillic languages only and the new
     reading is kept when its words are words of those languages."""
@@ -313,18 +348,24 @@ def _cyrillic_cells(table, crops, langs: str) -> None:
         return
     text = ' '.join(c for r in table for c in r)
     n_cyr, n_lat = len(re.findall(r'[\u0400-\u04ff]', text)), len(re.findall(r'[A-Za-z]', text))
+    lat = [x for x in parts if x in _LATIN_LANGS]
+    codes = fix_code_columns(table, lambda cells, latin: [t for t, _ in _read_sheet(
+        [crops[r][c] for r, c in cells], '+'.join(lat if latin else cyr))], n_cyr >= 1.5 * n_lat, doubts, likely, alphabet)
     if n_cyr < 1.5 * n_lat:
         return
     words = [_wordlist(x) for x in cyr]
-    lat = [x for x in parts if x in _LATIN_LANGS]
-    codes = fix_code_columns(table, lambda cells, latin: [t for t, _ in _read_sheet(
-        [crops[r][c] for r, c in cells], '+'.join(lat if latin else cyr))])
     latin = [(r, c) for r, row in enumerate(table) for c, cell in enumerate(row)
-             if (r, c) not in codes and re.search(r'[A-Za-z]', cell)]
+             if (r, c) not in codes and (r, c) not in numbers and re.search(r'[A-Za-z]', cell)]
     if not latin:
         return
     for (r, c), (again, _) in zip(latin, _read_sheet([crops[r][c] for r, c in latin], '+'.join(cyr))):
         letters = [re.sub(r'[^\w]|\d|_', '', w).lower() for w in again.split()]
+        if len(re.findall(r'\d', again)) < len(re.findall(r'\d', table[r][c])):      # digits got lost
+            continue
+        if not re.search(r'[^\W\d_]', again):     # 'M' (metres) read again as '17': only the alphabet was in question
+            if len(table[r][c]) == 1:
+                table[r][c] = table[r][c].translate(TO_CYR)
+            continue
         if again and not re.search(r'[A-Za-z]', again) and all(
                 not w or any(w in d for d in words) for w in letters):
             table[r][c] = again
@@ -437,6 +478,88 @@ def _even_thousands(table, crops, langs: str) -> None:
             else:
                 head, _, tail = old.rpartition(dec) if dec else (old, '', '')
                 table[r][c] = head.replace(g, main) + (dec + tail if dec else '')
+
+
+_NUMBER = re.compile(r'[-+]?\d[\d\s.,]*%?')
+
+
+def _letters_only(text: str) -> bool:
+    """A few letters in a column of numbers are a misread number; a word ('договірна') can be meant."""
+    return bool(re.search(r'[^\W\d_]', text)) and not re.search(r'\d', text) and len(text) <= 4
+
+
+def _check_numbers(table, crops, langs: str, check: CodeCheck) -> set[tuple[int, int]]:
+    """Columns of numbers are read a second time from a slightly smoothed image: noise turns '72' into '12', and
+    nothing in the text shows it. Where the readings differ, a third one decides and the number goes to the warnings.
+    Returns the cells of these columns: no other step reads them again."""
+    lang = next((x for x in langs.split('+') if x in _LATIN_LANGS), langs)
+    cells, odd = [], []
+    for c in range(len(table[0]) if len(table) > 2 else 0):
+        column = [(r, c) for r in range(1, len(table)) if table[r][c]]
+        if sum(bool(_NUMBER.fullmatch(table[r][c])) for r, c in column) >= max(2, 0.6 * len(column)):
+            column = [rc for rc in column if len(table[rc[0]][c]) <= 20]
+            cells += column
+            if table[0][c] == 'Кость':      # 'К-сть' (quantity), the hyphen got lost
+                table[0][c] = 'К-сть'
+        elif sum(not re.search(r'\d', table[r][c]) for r, c in column) >= max(3, 0.6 * len(column)):
+            odd += [(r, c) for r, c in column if _NUMBER.fullmatch(table[r][c])]     # 'м' read as '17' among units
+
+    def read(where, image_filter, lang=lang):
+        return [t for t, _ in _read_sheet([crops[r][c].filter(image_filter) for r, c in where], lang)]
+
+    if odd:
+        for (r, c), new in zip(odd, read(odd, ImageFilter.GaussianBlur(1), langs)):
+            if new and not re.search(r'\d', new):
+                check.numbers.append(f'{table[0][c]} {new} or {table[r][c]}'.strip())
+                table[r][c] = new
+            elif sum(len(row[c]) <= 5 for row in table[1:]) > 0.8 * (len(table) - 1):      # a column of units
+                check.numbers.append(f'{table[0][c]} {table[r][c]}'.strip())
+    if not cells:
+        return set(cells)
+
+    def bare(text):
+        return re.sub(r'\s', '', text).rstrip('.,').replace(',', '.')
+
+    second = dict(zip(cells, read(cells, ImageFilter.GaussianBlur(1))))
+    differ = [(r, c) for r, c in cells if bare(second[r, c]) != bare(table[r][c]) or _letters_only(table[r][c])]
+    if not differ:
+        return set(cells)
+    third = dict(zip(differ, read(differ, ImageFilter.MedianFilter(3))))
+    for r, c in differ:
+        old, new = table[r][c], second[r, c]
+        if not _NUMBER.fullmatch(new) or _NUMBER.fullmatch(old) and bare(third[r, c]) == bare(old):
+            old, new = new, old
+        if _letters_only(new):      # '77' read as 'УМ' twice: only digits are allowed now
+            crop = crops[r][c]
+            big = crop.resize((crop.width * 2, crop.height * 2), Image.BICUBIC).filter(ImageFilter.GaussianBlur(2))
+            digits = _tesseract(ImageOps.expand(big, border=20, fill=255), lang, 7,
+                                '-c tessedit_char_whitelist=0123456789,.').strip()
+            new = digits if _NUMBER.fullmatch(digits) else new
+        table[r][c] = new
+        if _NUMBER.fullmatch(new) or _NUMBER.fullmatch(old) or _letters_only(new):
+            check.numbers.append(f'{table[0][c]} {new}'.strip() + (f' or {old}' if _NUMBER.fullmatch(old) else ''))
+    return set(cells)
+
+
+def _rows_lost(data: dict, rows: list[int], cols: list[int]) -> bool:
+    """More lines of text across the columns than rows in the grid: some rules were not found."""
+    words = sorted((data['top'][i] + data['height'][i] / 2, data['height'][i], data['left'][i] + data['width'][i] / 2)
+                   for i, t in enumerate(data['text']) if data['level'][i] == 5 and re.search(r'\w', t or ''))
+    words = [w for w in words if cols[0] <= w[2] <= cols[-1]]
+    if not words:
+        return False
+    height = statistics.median(w[1] for w in words)
+    lines, last = [], None
+    for y, _, x in words:
+        if last is None or y - last > 0.6 * height:
+            lines.append((y, set()))
+        lines[-1][1].add(sum(x > v for v in cols))
+        last = y
+    # A line of the table has text in most columns; a wrapped name fills only one
+    need = max(3, 0.7 * (len(cols) - 1))
+    pitch = max(b - a for a, b in zip(rows, rows[1:]))
+    full = [y for y, at in lines if len(at) >= need and rows[0] - 6 * pitch < y < rows[-1] + 6 * pitch]
+    return len(full) >= len(rows) - 1 + 3
 
 
 def _gap_thousands(cell: Image.Image, text: str) -> str:

@@ -80,6 +80,10 @@
                     "type": "string"
                 },
                 "description": "Language order actually used, when the page was read with its own language first"
+            },
+            "warnings": {
+                "type": "array",
+                "description": "What to check by eye, for example article codes that can be read in two alphabets (only when there is something)"
             }
         }
     },

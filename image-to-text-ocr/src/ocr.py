@@ -10,6 +10,7 @@ import pytesseract
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import tables as tb
+from .codes import CodeCheck
 
 try:
     import pillow_heif
@@ -147,6 +148,17 @@ def _numero(text: str, langs: str) -> str:
     return re.sub(r'(?<![^\W\d_])(?:Мо|Ме|Мe|Mo|Ne|Nе|М»|М°|N°)(?=\s*\d)', '№', text)
 
 
+def _numero_words(data: dict, langs: str) -> None:
+    """The same for single words, so that text, lines, words and tables agree: 'Ме' + '157' -> '№' + '157'."""
+    if not set(langs.split('+')) & tb._CYRILLIC_LANGS:
+        return
+    line = [data[k] for k in ('block_num', 'par_num', 'line_num')]
+    for i, word in enumerate(data['text'][:-1]):
+        after = (data['text'][i + 1] or '').strip()
+        if after[:1].isdigit() and all(k[i] == k[i + 1] for k in line) and _numero(f'{word} 1', langs) == '№ 1':
+            data['text'][i] = '№'
+
+
 def _find_tables(prepared: Image.Image, data: dict, langs: str):
     """(straightened image, grids, page words moved onto it) or None. Ruled grids first, then tables without rules."""
     try:
@@ -166,7 +178,8 @@ def _find_tables(prepared: Image.Image, data: dict, langs: str):
     return None
 
 
-def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, find_tables: bool = True) -> dict:
+def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, find_tables: bool = True,
+        code_alphabet: str = 'auto') -> dict:
     scale = 1.0
     prepared = prepare(img)
     if prepared.width != img.width:
@@ -176,18 +189,21 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     if reordered:   # one more pass with the page's own language first
         data = _tess_data(prepared, reordered, psm)
         langs = reordered
+    _numero_words(data, langs)
     found = _find_tables(prepared, data, langs) if find_tables and psm in ('auto', 'single-block') else None
-    table_rows, boxes = [], []
+    table_rows, boxes, check = [], [], CodeCheck(code_alphabet)
     if found:
         straight, grids, moved = found
         try:
             for rows, cols in grids:
                 crops = [[straight.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
                          for r0, r1 in zip(rows, rows[1:])]
-                t = tb._fix_columns(tb._read_table(crops, langs))
+                t = tb._fix_columns(tb._read_table(crops, langs, check))
                 if any(any(c for c in r) for r in t):
                     table_rows.append(t)
                     boxes.append((cols[0], rows[0], cols[-1], rows[-1]))
+                    if tb._rows_lost(moved, rows, cols):
+                        check.lost_rows += 1
         except tb.ConversionError as e:
             raise OcrError(f'OCR failed: {str(e)[:200]}') from e
     else:
@@ -227,12 +243,13 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         x1 = max(b[0] + b[2] for b in line['boxes'])
         y1 = max(b[1] + b[3] for b in line['boxes'])
         text = ' '.join(line['words'])
+        text = _numero(text, langs)
         out_lines.append({'text': text, 'confidence': round(sum(line['confs']) / len(line['confs']), 1),
                           'bbox': [x0, y0, x1 - x0, y1 - y0]})
         if key[:2] != last_par or not segs[line['seg']]:
             segs[line['seg']].append([])
             last_par = key[:2]
-        segs[line['seg']][-1].append(_numero(text, langs))
+        segs[line['seg']][-1].append(text)
     all_confs = [c for line in lines.values() for c in line['confs']]
     text_parts, md_parts = [], []
     for k, paras in enumerate(segs):
@@ -253,6 +270,8 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     if table_rows:
         result['tables'] = table_rows
         result['markdown'] = '\n\n'.join(md_parts)
+    if notes := check.warnings():
+        result['warnings'] = notes
     if reordered:
         result['languagesUsed'] = reordered.split('+')
     if words:

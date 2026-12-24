@@ -47,6 +47,7 @@ cell's number format (`1,234.50`).
 | `sources` | Document URLs. Files in your own Apify key-value store work too: set the store's access to "Anyone with ID can read" and use `https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>` (the Actor runs with limited permissions and does not use your token). |
 | `ocrMode` | `auto` (scanned pages only), `always`, `never` |
 | `ocrLanguages` | Languages expected in scans and images |
+| `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `includeTables` | Return tables as JSON rows (header first) |
 | `chunkSize` | Characters per RAG chunk, `0` = no chunks |
 | `maxPagesPerDocument` | Pages beyond the limit are skipped and not charged |
@@ -124,6 +125,12 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 
 ## Limits
 
+- Numbers in scanned tables are read twice. Where the two readings differ, both are in `warnings` (`Qty 72 or 12`); a
+  table with fewer rows than lines of text is reported too. A misread letter in a name gives no warning.
+- Article codes in scanned tables: many letters look the same in Latin and Cyrillic (`BK-101`), so a code takes the alphabet
+  of its column. If you know the alphabet, set `codeAlphabet`. Doubtful codes are listed in `warnings`: first those that are
+  probably wrong, then those with characters that look alike, or the whole column when it is most of them. This check needs
+  a Latin and a Cyrillic language together and does not catch every misread letter: compare codes that matter with the scan.
 - Tables are detected in PDFs with a text layer, in Office/HTML files and in scans and images: ruled tables (also on
   noisy or slightly rotated scans) and tables without rules that have at least 3 rows and 3 columns with clear gaps.
   Merged cells and multi-line cells in tables without rules are not reconstructed.
