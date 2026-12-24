@@ -109,6 +109,8 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 
 ## Guides
 
+- [Research PDFs to Markdown for RAG - two columns in reading order, sections and tables](https://andriyvk.github.io/research-pdf-to-markdown-for-rag/)
+  ([українською](https://andriyvk.github.io/uk/naukovi-pdf-v-markdown-dlia-rag/))
 - [Ukrainian scanned PDFs to Markdown for RAG and LLMs](https://andriyvk.github.io/ukrainian-scans-to-markdown/)
 - [Ukrainian scans, invoices, Word and Excel to Markdown - 5 Apify Actors on 7 files](https://andriyvk.github.io/ukrainian-documents-to-markdown-5-actors-compared/)
 - [MCP server for document and media tools - OCR, PDF and audio tools for Claude or Cursor](https://andriyvk.github.io/mcp-document-tools-for-ai-agents/)
