@@ -110,6 +110,8 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 
 ## Guides
 
+- [Scanned price list to a spreadsheet - rows, prices and article codes through one API call](https://andriyvk.github.io/scanned-price-list-to-csv/)
+  ([українською](https://andriyvk.github.io/uk/skan-prais-lysta-v-tablytsiu/))
 - [Research PDFs to Markdown for RAG - two columns in reading order, sections and tables](https://andriyvk.github.io/research-pdf-to-markdown-for-rag/)
   ([українською](https://andriyvk.github.io/uk/naukovi-pdf-v-markdown-dlia-rag/))
 - [Ukrainian scanned PDFs to Markdown for RAG and LLMs](https://andriyvk.github.io/ukrainian-scans-to-markdown/)

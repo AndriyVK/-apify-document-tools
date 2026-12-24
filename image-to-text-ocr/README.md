@@ -90,6 +90,8 @@ Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by defaul
 
 ## Guides
 
+- [From a scanned price list to a spreadsheet - example with Document to Markdown](https://andriyvk.github.io/scanned-price-list-to-csv/)
+  ([українською](https://andriyvk.github.io/uk/skan-prais-lysta-v-tablytsiu/))
 - [Ukrainian and Russian text from images - 5 Apify OCR Actors compared, only one read the invoice table](https://andriyvk.github.io/ocr-cyrillic-images-5-actors-compared/)
 - [MCP server for document and media tools - OCR, PDF and audio tools for Claude or Cursor](https://andriyvk.github.io/mcp-document-tools-for-ai-agents/)
 
