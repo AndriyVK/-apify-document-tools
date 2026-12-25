@@ -18,7 +18,7 @@ FILES = ['Dockerfile', '.dockerignore', 'requirements.txt', 'README.md',
          '.actor/actor.json', '.actor/input_schema.json', '.actor/dataset_schema.json', '.actor/output_schema.json',
          'src/__init__.py', 'src/__main__.py', 'src/main.py', 'src/convert.py', 'src/codes.py', 'src/columns.py',
          'src/ruled.py',
-         'src/links.py']
+         'src/links.py', 'src/pages.py']
 
 
 def _headers():

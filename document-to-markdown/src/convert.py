@@ -23,6 +23,7 @@ from PIL import Image, ImageFilter, ImageOps
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
+from .pages import is_blank, nearly_empty, page_starts
 from .ruled import is_chart, plain_tables, ruled_tables
 
 PDF_EXT = {'.pdf'}
@@ -62,6 +63,8 @@ class Result:
     source_pages: int | None = None
     metadata: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    pages: list[dict] = field(default_factory=list)      # PDF: page number, how it was read, characters
+    starts: list[tuple[int, int]] = field(default_factory=list)     # where each page begins in the Markdown
 
 
 def detect_ext(path: str, name_hint: str = '', content_type: str = '') -> str:
@@ -189,20 +192,25 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
         pages = [p for p, _, _ in cleaned]
         body_size = _body_font_size(pages)
         parts, ocr_texts, unreadable, texts, check = [], [], [], False, CodeCheck(code_alphabet)
+        page_texts = []
         doc = None
         for idx, page, (_, sideways, unknown) in zip(wanted, pages, cleaned):
             n = idx + 1
             text_md = '' if ocr_mode == 'always' else _pdf_page_markdown(page, body_size)
             need_ocr = ocr_mode == 'always' or (ocr_mode == 'auto' and (
                 _looks_scanned(page, text_md) or unknown > max(len(page.chars) * 3, MIN_TEXT_CHARS)))
-            if page_budget and not page_budget(0 if need_ocr else 1, 1 if need_ocr else 0):
-                res.warnings.append(f'stopped at page {n}: maximum charge per run reached')
-                break
+            img = None
             if need_ocr:
                 if doc is None:
                     doc = pdfium.PdfDocument(path, password=password or None)
                 img = doc[idx].render(scale=OCR_DPI / 72).to_pil()
-                text_md = _ocr_image(img, langs, check)
+                if is_blank(img):       # a blank sheet of a scan: nothing to recognize, not charged as OCR
+                    need_ocr, text_md = False, ''
+            if page_budget and not page_budget(0 if need_ocr else 1, 1 if need_ocr else 0):
+                res.warnings.append(f'stopped at page {n}: maximum charge per run reached')
+                break
+            if need_ocr:
+                text_md = own = _ocr_image(img, langs, check)
                 if remove_hf:
                     ocr_texts.append(len(parts))
                 res.ocr_pages += 1
@@ -212,8 +220,12 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
                     unreadable.append(n)
                 if sideways:
                     text_md = sideways + '\n\n' + text_md.strip()
+                own = text_md
                 if parts and texts and text_md and _continues(parts[-1], text_md.strip()):
                     text_md = f'{parts.pop()} {text_md.strip()}'     # a sentence that goes on on the next page
+            page_texts.append((n, own))
+            res.pages.append({'page': n, 'source': 'ocr' if need_ocr else 'text', 'characters': len(own.strip()),
+                              'content': need_ocr or img is None and _has_pictures(page)})
             texts = not need_ocr
             parts.append(text_md.strip())
         if doc is not None:
@@ -229,7 +241,10 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
         res.warnings.append('some characters have no code in the PDF font and were left out on page(s) '
                             + ', '.join(map(str, unreadable[:20])) + (' and more' if len(unreadable) > 20 else '')
                             + '; use OCR mode "always" if you need them')
+    if lost := nearly_empty(res.pages):
+        res.warnings.append(lost)
     res.markdown = drop_stray_sections(join_words('\n\n'.join(p for p in parts if p))) + '\n'
+    res.starts = page_starts(res.markdown, page_texts)
     return res
 
 
@@ -315,6 +330,12 @@ def _looks_scanned(page, text_md: str) -> bool:
     return any(float((im['x1'] - im['x0']) * (im['bottom'] - im['top'])) > 0.5 * page_area for im in page.images)
 
 
+def _has_pictures(page) -> bool:
+    """Pictures on a noticeable part of the page (not a logo or a line)."""
+    area = float(page.width * page.height) or 1.0
+    return any(float((im['x1'] - im['x0']) * (im['bottom'] - im['top'])) > 0.1 * area for im in page.images)
+
+
 def _body_font_size(pages) -> float:
     sizes = []
     for page in pages[:20]:
@@ -398,7 +419,7 @@ def _box_markdown(page, x0, top, x1, end, tables, body_size, column, bold_body) 
 TEXT_TOL = {'x_tolerance_ratio': 0.15}
 TABLE_SETTINGS = {'text_x_tolerance_ratio': 0.15}
 
-BROKEN = re.compile(r'[^\W\d_]-$')
+BROKEN = re.compile(r'[^\W\d_]-$|\w/-$')
 # U+F0B7 and its neighbours are the bullets of the Symbol and Wingdings fonts (Word, LibreOffice)
 BULLET = re.compile(r'^(?:[•●▪◦\-–*]\s+|[\uf0b7\uf0a7\uf0d8\uf0fc\uf076\uf0a8\uf06e]\s*)')
 NUMBERED = re.compile(r'^(\d{1,3})[.)]\s+')

@@ -16,6 +16,7 @@ from apify import Actor
 
 from .convert import ConversionError, chunk_markdown, convert, detect_ext, extract_tables
 from .links import direct_url, file_name, google_busy, not_shared
+from .pages import add_pages
 
 EVENT_PAGE = 'page'
 EVENT_OCR_PAGE = 'ocr-page'
@@ -152,10 +153,12 @@ async def main() -> None:
                 item.update(fileName=name or None, format=ext.lstrip('.'), sourcePages=res.source_pages,
                             textPages=res.page_count, ocrPages=res.ocr_pages, metadata=res.metadata,
                             warnings=res.warnings, characters=len(md))
+                if res.pages:
+                    item['pages'] = res.pages
                 if include_tables:
                     item['tables'] = extract_tables(md)
                 if chunk_size > 0:
-                    item['chunks'] = chunk_markdown(md, chunk_size)
+                    item['chunks'] = add_pages(chunk_markdown(md, chunk_size), md, res.starts)
                 if len(md) > MAX_INLINE_MARKDOWN:
                     key = f'markdown-{idx:05d}'
                     await store.set_value(key, md, content_type='text/markdown; charset=utf-8')

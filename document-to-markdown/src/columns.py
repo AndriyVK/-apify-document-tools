@@ -70,6 +70,7 @@ def clean_chars(page):
                 unknown += 1
         if not c.get('upright', True):
             side += 1
+    _inline_fractions(page, chars)
     align_scripts(chars)
     if not side or side * 5 > len(chars):   # a page turned on its side stays as it is
         side = 0
@@ -86,6 +87,40 @@ def clean_chars(page):
     page = page.filter(lambda o: o.get('object_type') != 'char' or not (
         o['text'].startswith('(cid:') or o.get('drop')))
     return page, text, unknown
+
+
+def _inline_fractions(page, chars) -> None:
+    """A small fraction inside a line, "F = |V| over |S|", becomes "|V|/|S|": otherwise its lower part lands in another
+    line. Only short ones in small type with larger text beside them; formulas on their own line stay as they are."""
+    for bar in page.rects + page.lines:
+        x0, x1, y = bar['x0'], bar['x1'], (bar['top'] + bar['bottom']) / 2
+        if not 2 < x1 - x0 < 60 or bar['bottom'] - bar['top'] > 1.5:
+            continue
+        near = [c for c in chars if abs((c['top'] + c['bottom']) / 2 - y) < 12 and c['text'].strip()]
+        inside = [c for c in near if c['x0'] >= x0 - 1.5 and c['x1'] <= x1 + 1.5]
+        up = [c for c in inside if (c['top'] + c['bottom']) / 2 < y - 1]
+        down = [c for c in inside if (c['top'] + c['bottom']) / 2 > y + 1]
+        if not (0 < len(up) <= 8 and 0 < len(down) <= 8) or any(
+                c['text'] in '\u221a\u2211\u220f[]' for c in inside):     # roots, sums; [3] is an underlined footnote link
+            continue
+        size = max(c['size'] for c in inside)
+        if any(abs((c['top'] + c['bottom']) / 2 - y) > 1.1 * size for c in up + down):     # the next line of text
+            continue
+        beside = [c for c in near if c['size'] > 1.15 * size and abs((c['top'] + c['bottom']) / 2 - y) < 0.4 * c['size']
+                  and (0 <= x0 - c['x1'] < 2 * c['size'] or 0 <= c['x0'] - x1 < 2 * c['size'])]
+        if not beside:
+            continue
+        line, middle = beside[0], (x0 + x1) / 2
+        up.sort(key=lambda c: c['x0'])
+        up[-1]['text'] += '/'
+        for part, left in ((up, x0), (down, middle)):
+            for c in part:
+                c['x0'], c['x1'] = left + (c['x0'] - x0) / 2, left + (c['x1'] - x0) / 2
+                for key in ('top', 'bottom', 'doctop', 'size', 'height'):
+                    if key in c and key in line:
+                        c[key] = line[key]
+        down.sort(key=lambda c: c['x0'])
+        up[-1]['x1'], down[-1]['x1'] = down[0]['x0'], x1      # no space around the slash
 
 
 def _name_runs(chars) -> None:
@@ -270,6 +305,7 @@ def join_words(md: str) -> str:
     """Words broken at line ends: "trans-" + "lation" -> "translation", "state-" + "of" -> "state-of"."""
     if HYPHEN not in md:
         return md
+    md = md.replace(f'/-{HYPHEN} ', '/')        # "answer/-" + "context"
     vocabulary = set(re.findall(r'[^\W\d_]+(?:-[^\W\d_]+)*', md.lower()))
 
     def one(m):

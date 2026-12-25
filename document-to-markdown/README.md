@@ -10,7 +10,7 @@ images, DOCX/DOC, XLSX/XLS, PPTX/PPT, ODT/ODS/ODP, RTF and HTML.
   Tesseract OCR in 11 languages, including **Ukrainian and Russian** (Cyrillic) as well as English, German, French,
   Spanish, Italian, Portuguese, Polish, Dutch and Czech.
 - **Structure kept for LLMs.** Headings (`#`, `##`), lists and tables as Markdown, every table also as JSON rows,
-  optional chunks with their nearest heading for vector databases.
+  optional chunks with their nearest heading and page numbers for vector databases.
 - **Scientific papers.** Two columns are read one after the other, words broken at line ends are joined, indices stay in
   place, numbered sections become headings, tables with horizontal rules only become Markdown tables.
 
@@ -71,11 +71,15 @@ One dataset item per document:
   "metadata": { "title": "Quarterly Supply Report", "author": "..." },
   "markdown": "# Quarterly Supply Report\n\nThe warehouse in Lviv received 1,240 pallets...\n\n| Item | Quantity | Price |\n| --- | --- | --- |\n| Cement | 420 | 96.50 |",
   "tables": [[["Item", "Quantity", "Price"], ["Cement", "420", "96.50"]]],
-  "chunks": [{ "index": 0, "heading": "Quarterly Supply Report", "text": "..." }],
+  "pages": [{ "page": 1, "source": "text", "characters": 2310 }, { "page": 2, "source": "ocr", "characters": 1650 }],
+  "chunks": [{ "index": 0, "heading": "Quarterly Supply Report", "text": "...", "page": 1, "pageEnd": 2 }],
   "warnings": [],
   "seconds": 1.4
 }
 ```
+
+For PDFs, every chunk has the pages where it begins and ends (`page`, `pageEnd`), so an answer can point to its source.
+`pages` shows how each page was read; a page with a picture but almost no text is named in `warnings`.
 
 A document that cannot be downloaded or read gets an `error` field instead and is **not charged**.
 Markdown longer than 4 million characters is stored in full in the run's key-value store (`markdownKey`).
