@@ -152,3 +152,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~text-to-speech/run-sync-get
 - Speech engine: [Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0). Voice models: [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices);
   CC BY 4.0 voices (`en_GB-alba`, `fr_FR-siwis`, `it_IT-serena`, `sl_SI-artur`, `vi_VN-vais1000`) are credited to their
   dataset authors as listed in each voice's model card.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Text to Speech (TTS): PDF, DOCX→MP3 + Subtitles, Ukrainian +22](https://ladomsoft.com.ua/product/apify-text-to-speech/) (in Ukrainian).

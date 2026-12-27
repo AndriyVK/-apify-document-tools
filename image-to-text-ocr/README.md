@@ -129,3 +129,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~image-to-text-ocr/run-sync-
 - Tables without rules are found when they have at least 3 rows and 3 columns with clear gaps between columns.
 - Password-protected PDFs are not supported. Maximum download size is 200 MB per file.
 - For PDFs with a text layer (not scans) use Document to Markdown - it is faster and exact.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Image to Text OCR: Tables, Invoices & Scans, 38 Languages](https://ladomsoft.com.ua/product/apify-image-to-text-ocr/) (in Ukrainian).

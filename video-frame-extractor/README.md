@@ -133,3 +133,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~video-frame-extractor/run-s
 - Scene detection compares brightness and colour between frames: slow fades may produce no frame; lower the sensitivity.
 - Videos without hard cuts (interviews, lectures, screen recordings) give only the first scene; the result then has a
   `note` with advice: lower `sceneThreshold` (e.g. 0.1) or use mode `interval`.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Video Frame Extractor: TikTok & MP4 to Images, Keyframes](https://ladomsoft.com.ua/product/apify-video-frame-extractor/) (in Ukrainian).

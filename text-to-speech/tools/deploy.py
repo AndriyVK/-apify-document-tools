@@ -62,7 +62,8 @@ def main():
         print(f"updated {me['username']}/{meta['name']} ({act['id']}) version {version}")
     if '--no-build' in sys.argv:
         return
-    tag = sys.argv[sys.argv.index('--tag') + 1] if '--tag' in sys.argv else 'latest'
+    # A build is released only by moving the latest tag to it, with the owner's consent
+    tag = sys.argv[sys.argv.index('--tag') + 1] if '--tag' in sys.argv else 'test'
     build = call('POST', f"/acts/{act['id']}/builds?version={version}&tag={tag}&waitForFinish=60")
     while build['status'] in ('READY', 'RUNNING'):
         time.sleep(15)

@@ -73,6 +73,11 @@ Local runs need Tesseract (`eng`, `ukr`, `rus`), LibreOffice, FFmpeg, Chromium a
 
 Bug reports with a sample document (or a similar public file) are welcome as GitHub issues.
 
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store: every Actor from this repository has a page there in Ukrainian.
+
 ## License
 
 MIT. Text to Speech uses the [Piper](https://github.com/OHF-Voice/piper1-gpl) engine (GPL-3.0) as a separate package.

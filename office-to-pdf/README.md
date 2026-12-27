@@ -103,3 +103,8 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 - Fonts that are not installed are replaced by metric-compatible ones; exotic fonts may change the look slightly.
 - Multi-page TIFF images may be converted to their first page only.
 - Macros are not executed (LibreOffice default macro security).
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Office to PDF & PDF/A: Word to PDF, DOCX, Excel, PowerPoint](https://ladomsoft.com.ua/product/apify-office-to-pdf/) (in Ukrainian).

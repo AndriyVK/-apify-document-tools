@@ -148,3 +148,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~google-news-scraper/run-syn
 - Google decides which articles a search returns: recent days give up to 100 articles per query per day, older days
   fewer (Google keeps a smaller sample of them), so long ranges return less than days x 100.
 - Publication times are as Google News reports them (UTC).
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Google News Scraper: Headlines by Keyword, Topic & Language](https://ladomsoft.com.ua/product/apify-google-news-scraper/) (in Ukrainian).

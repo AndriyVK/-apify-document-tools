@@ -1,4 +1,4 @@
-"""Ukrainian text for the voice (uk_stress).."""
+"""Ukrainian text for the voice (uk_stress). Copied by tools/sync_uk_text.py; edit the original."""
 from __future__ import annotations
 
 import os

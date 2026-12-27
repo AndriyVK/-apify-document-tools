@@ -150,3 +150,8 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 
 Found a document that converts badly? Open an issue with a link to a sample (or a similar public file) - fixes for real
 documents get priority.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Document to Markdown for AI: PDF to Markdown, OCR, Tables, Word](https://ladomsoft.com.ua/product/apify-document-to-markdown/) (in Ukrainian).

@@ -107,3 +107,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~domain-whois-dns-ssl/run-sy
 - Some WHOIS servers limit how often they answer; a domain may then come back with a `warnings` entry instead of
   registration data. Run large lists in a few smaller batches if that happens.
 - DNS is resolved through Cloudflare's public DNS-over-HTTPS resolver.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Domain WHOIS, DNS & SSL Checker: Bulk WHOIS Lookup, Expiry, MX](https://ladomsoft.com.ua/product/apify-domain-whois-dns-ssl/) (in Ukrainian).

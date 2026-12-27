@@ -119,3 +119,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~website-screenshot/run-sync
 - Pages behind a login, CAPTCHA or strong bot protection are captured as the visitor sees them (e.g. a login form).
 - Full-page screenshots are capped at 20,000 px height; longer pages are cut.
 - Some sites block data-centre IP addresses; such pages may load with an error or a block page.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Website Screenshot & URL/HTML to PDF: Full Page, Mobile, API](https://ladomsoft.com.ua/product/apify-website-screenshot/) (in Ukrainian).

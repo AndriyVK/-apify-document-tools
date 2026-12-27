@@ -101,3 +101,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~pdf-image-converter/run-syn
 
 - Password-protected PDFs are not supported. Maximum download size is 200 MB per file.
 - Very large pages at high DPI produce large images; use `maxWidth` to keep them small.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [PDF to Image & Image Converter: PNG, JPG, WebP, HEIC, PDF](https://ladomsoft.com.ua/product/apify-pdf-image-converter/) (in Ukrainian).

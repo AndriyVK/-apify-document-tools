@@ -171,3 +171,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~social-video-transcript/run
 - Private videos, videos that need a login and live streams are not supported.
 - Instagram often blocks downloads from servers; such Reels get an `error` and are free.
 - Speaker labels (diarization) are not included.
+
+## About the author
+
+I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
+app store, and this Actor has a page there: [Video Transcript & Translation: YouTube, TikTok, Reels to Text](https://ladomsoft.com.ua/product/apify-social-video-transcript/) (in Ukrainian).
