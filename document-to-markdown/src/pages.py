@@ -6,16 +6,25 @@ import re
 import numpy as np
 from PIL import Image, ImageFilter
 
-FEW_CHARS = 20
+from .contrast import FEW_CHARS, LONG_SIDE, at_most, darker
 
 
-def is_blank(img: Image.Image) -> bool:
-    """A scanned sheet without text or pictures: specks, paper shade and dark edges of the scanner do not count."""
-    small = img.convert('L').resize((max(1, img.width // 2), max(1, img.height // 2)), Image.BILINEAR)
+def look(img: Image.Image) -> str:
+    """'blank', 'faint' or 'ink'. A scanned sheet is blank when it has no text or pictures: specks, paper shade and dark
+    edges of the scanner do not count. Pale marks (a worn-out ribbon, a weak copy) are 'faint': they are worth reading."""
+    grey = img.convert('L')
+    small = at_most(grey.resize((max(1, img.width // 2), max(1, img.height // 2)), Image.BILINEAR), LONG_SIDE // 2)
     a = np.asarray(small.filter(ImageFilter.MedianFilter(5))).astype(np.int16)
     dy, dx = a.shape[0] // 25, a.shape[1] // 25
-    a = a[dy:a.shape[0] - dy, dx:a.shape[1] - dx]
-    return a.size == 0 or np.median(a) > 120 and int((a < np.median(a) - 40).sum()) < 30
+    inner = a[dy:a.shape[0] - dy, dx:a.shape[1] - dx]
+    if inner.size == 0:
+        return 'blank'
+    if np.median(inner) <= 120 or int((inner < np.median(inner) - 40).sum()) >= 30:
+        return 'ink'
+    marks = darker(small)[dy:a.shape[0] - dy, dx:a.shape[1] - dx]
+    noise = 1.4826 * float(np.median(np.abs(marks - np.median(marks))))
+    # about 400 pixels (of 2 million) is less than one pale line of text and more than forty specks
+    return 'faint' if int((marks > max(10, 5 * noise)).sum()) > 400 * max(marks.size / 2_000_000, 0.25) else 'blank'
 
 
 def nearly_empty(pages: list[dict]) -> str | None:
@@ -24,7 +33,7 @@ def nearly_empty(pages: list[dict]) -> str | None:
     if not lost:
         return None
     return ('page(s) ' + ', '.join(lost[:50]) + (' and more' if len(lost) > 50 else '')
-            + ' have pictures or marks but almost no text was read: look at them')
+            + ' have pictures or marks (also very pale ones) but almost no text was read: look at them')
 
 
 def _bare(text: str) -> tuple[str, list[int]]:

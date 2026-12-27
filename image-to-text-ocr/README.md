@@ -13,6 +13,8 @@ confidence and position of every line and word.
   bounding boxes in pixels of the original image - ready for highlighting, redaction or data extraction.
 - **Tables from scans and photos** - ruled and without rules (invoices, price lists): returned as `tables` (rows of
   cells) and a Markdown table, with numbers kept as printed (`40 530,00`, `2 500`).
+- **Scan to searchable PDF:** switch on `searchablePdf` and get every file back as a PDF that looks the same, with the
+  recognized text under the page - search it with Ctrl+F, select and copy. No extra charge.
 - **Several languages done right:** with Ukrainian and Russian together, each page is read with its own language
   first, so letters like `ы`, `ё`, `і` are not lost.
 - **Auto-rotate** for pages scanned sideways or upside down; small images are upscaled automatically.
@@ -38,6 +40,7 @@ confidence and position of every line and word.
   "pages": "1-3",
   "layout": "auto",
   "autoRotate": false,
+  "searchablePdf": false,
   "includeLines": true,
   "includeWords": false
 }
@@ -51,6 +54,7 @@ confidence and position of every line and word.
 | `layout` | `auto` (documents, columns), `single-block`, `single-line`, `sparse` (screenshots, receipts, signs) |
 | `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `autoRotate` | Detect and fix page orientation before OCR |
+| `searchablePdf` | Also save every source file as a searchable PDF, link in `pdfUrl` |
 | `includeLines` / `includeWords` | Return lines / words with confidence and bounding box |
 
 ## Output
@@ -76,6 +80,11 @@ One item per image or PDF page:
 When a page has a table, the item also has `tables` (each table as rows of cells, header first) and `markdown` (the
 page text with the table as a Markdown table); in `text` the table comes one row per line, cells separated by a tab.
 `languagesUsed` appears when the page was read with your languages in a different order (its own language first).
+
+With `searchablePdf` every item has `pdfUrl` - one PDF for the whole source file (all its pages that were read). Pages of a
+PDF stay as they are and only get an invisible text layer; images become pages, a JPEG goes in without recompression.
+Pages turned by `autoRotate` are upright in the PDF, and pages that already have text are left alone. The PDF is stored
+with the run: download it before the run storage expires (7 days on the free Apify plan).
 
 `bbox` is `[x, y, width, height]` in pixels. A file that cannot be downloaded or opened gets an `error` field instead
 and is **not charged**.
@@ -119,6 +128,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~image-to-text-ocr/run-sync-
 
 ## Limits
 
+- Pages on yellowed or coloured paper and pale copies are read once more with higher contrast when the first reading gives
+  almost nothing.
 - Numbers in scanned tables are read twice. Where the two readings differ, both are in `warnings` (`Qty 72 or 12`); a
   table with fewer rows than lines of text is reported too. A misread letter in a name gives no warning.
 - Article codes in scanned tables: many letters look the same in Latin and Cyrillic (`BK-101`), so a code takes the alphabet

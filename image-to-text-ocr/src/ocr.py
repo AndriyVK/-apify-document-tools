@@ -1,16 +1,19 @@
 """OCR of images and scanned PDF pages with Tesseract: text, lines and words with confidence and boxes."""
 from __future__ import annotations
 
+import math
 import os
 import re
 from typing import Iterator
 
+import numpy as np
 import pypdfium2 as pdfium
 import pytesseract
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
 from . import tables as tb
 from .codes import CodeCheck
+from .contrast import few, is_text, stronger
 
 try:
     import pillow_heif
@@ -178,20 +181,120 @@ def _find_tables(prepared: Image.Image, data: dict, langs: str):
     return None
 
 
+def _layer_words(data: dict, moved: dict | None, table_rows, grids, straight) -> list[tuple]:
+    """(text, x, y, width, height) for every word. Inside a table these are the lines of its cells: their text is read
+    more exactly than on the whole page, and their places are measured by the ink."""
+    out, by_line = [], {}
+    for i, text in enumerate(data['text']):
+        text = (text or '').strip()
+        if not text or float(data['conf'][i]) < 0:
+            continue
+        box = (data['left'][i], data['top'][i], data['width'][i], data['height'][i])
+        if moved is not None:
+            xc, yc = moved['left'][i] + box[2] / 2, moved['top'][i] + box[3] / 2
+            if any(cols[0] <= xc <= cols[-1] and rows[0] <= yc <= rows[-1] for rows, cols in grids):
+                continue
+        line = tuple(data[k][i] for k in ('block_num', 'par_num', 'line_num'))
+        by_line.setdefault(line, []).append((text, *box))
+    for found in by_line.values():
+        tall = max(f[4] for f in found)
+        for text, x, y, w, h in found:
+            if h < 0.5 * tall:      # a hyphen or a dot gets the height of the nearest full word
+                near = min((f for f in found if f[4] >= 0.5 * tall), key=lambda f: abs(f[1] - x))
+                y, h = near[2], near[4]
+            out.append((text, x, y, w, h))
+    for table, (rows, cols) in zip(table_rows, grids):
+        for r, row in enumerate(table[:len(rows) - 1]):
+            for c, cell in enumerate(row[:len(cols) - 1]):
+                tokens = str(cell or '').split()
+                if tokens:
+                    corner = cols[c] + 5, rows[r] + 5
+                    lines = _ink_lines(straight.crop((*corner, cols[c + 1] - 4, rows[r + 1] - 4)))
+                    out += [(t, *_on_page(straight, x + corner[0], y + corner[1], w, h))
+                            for t, x, y, w, h in _spread(tokens, lines)]
+    return out
+
+
+def _ink_lines(cell: Image.Image) -> list[tuple[int, int, int, int]]:
+    """Lines of text in a table cell as (x, y, width, height); the whole cell when no ink is found."""
+    ink = np.asarray(cell.convert('L').filter(ImageFilter.MedianFilter(3))) < 140
+    out, start = [], None
+    if ink.size:
+        ink[:, ink.mean(axis=0) > 0.9] = False       # a piece of a rule at the edge
+        full = np.append(ink.any(axis=1), False)
+        for y, on in enumerate(full):
+            if on and start is None:
+                start = y
+            elif not on and start is not None:
+                xs = np.flatnonzero(ink[start:y].any(axis=0))
+                out.append([int(xs[0]), start, int(xs[-1] - xs[0]) + 1, y - start])
+                start = None
+    tall = max((b[3] for b in out), default=0)
+    lines = []
+    for b in out:       # dots and accents belong to the letters next to them, specks to nothing
+        if lines and (b[3] < 0.5 * tall or lines[-1][3] < 0.5 * tall) and b[1] - lines[-1][1] - lines[-1][3] < 0.4 * tall:
+            a = lines[-1]
+            x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+            x0, y0 = min(a[0], b[0]), min(a[1], b[1])
+            lines[-1] = [x0, y0, x1 - x0, y1 - y0]
+        else:
+            lines.append(b)
+    lines = [tuple(b) for b in lines if b[3] >= 0.5 * tall and b[3] >= 6]
+    return lines or [(4, cell.height // 4, max(cell.width - 8, 8), max(cell.height // 2, 8))]
+
+
+def _on_page(straight, x: float, y: float, w: float, h: float) -> tuple[float, float, float, float]:
+    """A box on the straightened page -> the same place on the page as scanned."""
+    a = math.radians(straight.info.get('deskew_angle', 0.0))
+    cx, cy = straight.width / 2, straight.height / 2
+    dx, dy = x + w / 2 - cx, y + h / 2 - cy
+    return cx + dx * math.cos(a) - dy * math.sin(a) - w / 2, cy + dx * math.sin(a) + dy * math.cos(a) - h / 2, w, h
+
+
+def _spread(tokens: list[str], lines: list[tuple]) -> list[tuple]:
+    """The words of a cell over its lines, in proportion to the length of each line."""
+    out, total, used, width = [], sum(map(len, tokens)), 0, sum(b[2] for b in lines)
+    for n, b in enumerate(lines):
+        limit, take = total * sum(x[2] for x in lines[:n + 1]) / width, []
+        while tokens and (n == len(lines) - 1 or used + len(tokens[0]) / 2 <= limit):
+            take.append(tokens[0])
+            used += len(tokens[0])
+            tokens = tokens[1:]
+        if take:
+            out.append((' '.join(take), *b))
+    return out
+
+
+def text_length(path: str, page: int) -> int:
+    """Characters in the text layer that a PDF page already has."""
+    pdf = pdfium.PdfDocument(path)
+    try:
+        return pdf[page - 1].get_textpage().count_chars()
+    finally:
+        pdf.close()
+
+
 def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, find_tables: bool = True,
-        code_alphabet: str = 'auto') -> dict:
+        code_alphabet: str = 'auto', layer: bool = False) -> dict:
+    """`layer`: also '_layer', the words with their places for a searchable PDF, table cells as in `tables`."""
     scale = 1.0
     prepared = prepare(img)
     if prepared.width != img.width:
         scale = img.width / prepared.width
     data = _tess_data(prepared, langs, psm)
+    if few(_words_text(data)):      # pale print or coloured paper: once more with the marks darkened
+        strong = stronger(prepared)
+        again = _tess_data(strong, langs, psm)
+        if is_text(again, _words_text(data)):
+            prepared, data = strong, again
+            scale = img.width / prepared.width
     reordered = _page_lang_order(_words_text(data), langs)
     if reordered:   # one more pass with the page's own language first
         data = _tess_data(prepared, reordered, psm)
         langs = reordered
     _numero_words(data, langs)
     found = _find_tables(prepared, data, langs) if find_tables and psm in ('auto', 'single-block') else None
-    table_rows, boxes, check = [], [], CodeCheck(code_alphabet)
+    table_rows, boxes, kept, check = [], [], [], CodeCheck(code_alphabet)
     if found:
         straight, grids, moved = found
         try:
@@ -202,6 +305,7 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
                 if any(any(c for c in r) for r in t):
                     table_rows.append(t)
                     boxes.append((cols[0], rows[0], cols[-1], rows[-1]))
+                    kept.append((rows, cols))
                     if tb._rows_lost(moved, rows, cols):
                         check.lost_rows += 1
         except tb.ConversionError as e:
@@ -274,6 +378,9 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         result['warnings'] = notes
     if reordered:
         result['languagesUsed'] = reordered.split('+')
+    if layer:
+        result['_layer'] = [(t, *(round(v * scale, 1) for v in box)) for t, *box in _layer_words(
+            data, moved, table_rows, kept, straight if moved is not None else None)]
     if words:
         result['words'] = word_list
     return result

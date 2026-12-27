@@ -81,6 +81,10 @@
                 },
                 "description": "Language order actually used, when the page was read with its own language first"
             },
+            "pdfUrl": {
+                "type": "string",
+                "description": "Searchable PDF of the whole source file (only with searchablePdf)"
+            },
             "warnings": {
                 "type": "array",
                 "description": "What to check by eye, for example article codes that can be read in two alphabets (only when there is something)"

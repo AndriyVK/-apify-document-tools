@@ -105,7 +105,9 @@ def _find_borderless(d: dict) -> list[tuple[list[int], list[int]]]:
         pad = int(0.3 * hmed)
         xs = [cols[0][0] - pad] + [(a[1] + b[0]) // 2 for a, b in zip(cols, cols[1:])] + [cols[-1][1] + pad]
         ys = ([run[0][0] - pad] + [(a[1] + b[0]) // 2 for a, b in zip(run, run[1:])] + [run[-1][1] + pad])
-        grids.append((ys, xs))
+        ys, xs = _apart(sorted(ys)), _apart(sorted(xs))      # handwriting and ornaments give rows without height
+        if len(ys) > BL_MIN_ROWS and len(xs) > BL_MIN_COLS:
+            grids.append((ys, xs))
     return grids
 
 

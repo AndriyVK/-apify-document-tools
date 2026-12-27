@@ -7,7 +7,8 @@ from reportlab.pdfgen import canvas
 
 from src import convert as conv
 from src.columns import HYPHEN, join_words
-from src.pages import add_pages, is_blank, page_starts
+from src.contrast import few, is_text, stronger
+from src.pages import add_pages, look, page_starts
 
 W, H = A4
 
@@ -25,10 +26,57 @@ def _sheet(text=False, noise=0):
     return img
 
 
+def _pale(ink=225, lines=30, noise=0, specks=0, through=False):
+    """An A4 sheet at 300 dpi on paper 250: pale lines of text, specks, or the other side showing through."""
+    img = Image.new('L', (2480, 3508), 250)
+    draw, rng = ImageDraw.Draw(img), np.random.default_rng(3)
+    for y in range(lines):
+        for x in range(60):
+            draw.rectangle((250 + x * 32, 300 + y * 90, 250 + x * 32 + 5, 332 + y * 90), fill=ink)
+            draw.rectangle((250 + x * 32, 314 + y * 90, 268 + x * 32, 319 + y * 90), fill=ink)
+    for x, y in rng.integers(200, 2300, (specks, 2)):
+        draw.ellipse((x, y, x + 4, y + 4), fill=120)
+    if through:
+        draw.rectangle((300, 300, 2100, 3000), fill=246)
+    if noise:
+        a = np.asarray(img) + rng.normal(0, noise, (img.height, img.width))
+        img = Image.fromarray(a.clip(0, 255).astype('uint8'))
+    return img
+
+
 def test_blank_scan():
-    assert is_blank(_sheet()) and is_blank(_sheet(noise=10))
-    assert not is_blank(_sheet(text=True)) and not is_blank(_sheet(text=True, noise=10))
-    assert not is_blank(Image.new('L', (600, 800), 20))      # a dark photo
+    assert look(_sheet()) == look(_sheet(noise=10)) == 'blank'
+    assert look(_sheet(text=True)) == look(_sheet(text=True, noise=10)) == 'ink'
+    assert look(Image.new('L', (600, 800), 20)) == 'ink'      # a dark photo
+
+
+def test_pale_text_is_not_a_blank_sheet():
+    assert look(_pale()) == look(_pale(lines=1)) == 'faint' and look(_pale(ink=205, noise=8)) != 'blank'
+    for blank in (_pale(lines=0), _pale(lines=0, noise=8), _pale(lines=0, specks=40), _pale(lines=0, through=True)):
+        assert look(blank) == 'blank'
+    shade = Image.fromarray(np.tile(np.linspace(255, 200, 2480), (3508, 1)).astype('uint8'))
+    assert look(shade) == 'blank'
+    assert np.asarray(stronger(_pale())).min() < 60 and np.median(np.asarray(stronger(_pale()))) > 240
+
+
+def test_pale_page_is_read_with_more_contrast_or_named(tmp_path, monkeypatch):
+    f = tmp_path / 'pale.pdf'
+    _pale().save(f, 'PDF', resolution=300)
+    def once(img, langs, check=None, data=None):
+        return 'Текст, який ледве видно на копії' if np.asarray(img.convert('L')).min() < 100 else ''
+    monkeypatch.setattr(conv, '_ocr_once', once)
+    for conf, expected in ((90, (0, 1, 0)), (20, (1, 0, 1))):       # text; paper grain read as letters
+        monkeypatch.setattr(conv, '_tesseract_data', lambda img, langs, c=conf: {
+            'text': ['Текст', 'який', 'ледве', 'видно'], 'conf': [c] * 4})
+        r = conv.convert(str(f), '.pdf')
+        assert (r.page_count, r.ocr_pages, len(r.warnings)) == expected and ('ледве' in r.markdown) == (conf == 90)
+
+
+def test_second_look_only_for_text():
+    data = {'text': ['Rechnung', 'Nummer', 'vom', '12'], 'conf': [91, 88, 72, 95]}
+    assert is_text(data) and is_text(data, 'x1') and not is_text(data, 'Rechnung Nummer')
+    assert not is_text({'text': ['abc'] * 30, 'conf': [22] * 30}) and not is_text({'text': [], 'conf': []})
+    assert few('') and few('x 1') and not few('The warehouse in Lviv received')
 
 
 def _pdf(path):
@@ -45,7 +93,7 @@ def _pdf(path):
 
 def test_report_and_chunk_pages(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(conv, '_ocr_image', lambda img, langs, check=None: calls.append(1) or 'x1')
+    monkeypatch.setattr(conv, '_ocr_image', lambda img, langs, check=None, faint=False: calls.append(1) or 'x1')
     f = tmp_path / 'mixed.pdf'
     _pdf(f)
     r = conv.convert(str(f), '.pdf')

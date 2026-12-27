@@ -103,3 +103,15 @@ def test_unit_does_not_become_a_number(monkeypatch):
     table = [['Назва товару', 'Одиниця'], ['Стрічка атласна', 'M'], ['Пряжа біла', 'шт']]
     scan._cyrillic_cells(table, [[None] * 2 for _ in table], 'eng+ukr')
     assert table[1][1] == 'М' and table[1][1] != 'M'      # Cyrillic
+
+
+def test_borderless_rows_too_close():
+    """Overlapping lines (handwriting, ornaments) must not give cells without height: the crop failed on them."""
+    tops = [100, 104, 160, 163, 220, 280]
+    data = {'text': [], 'level': [], 'left': [], 'top': [], 'width': [], 'height': []}
+    for y in tops:
+        for x in (100, 400, 700, 1000):
+            for k, v in zip(data, ('word', 5, x, y + (x // 100) % 3, 90, 7 if y % 10 else 60)):
+                data[k].append(v)
+    for rows, cols in scan._find_borderless(data):
+        assert all(b - a >= 12 for a, b in zip(rows, rows[1:])) and all(b - a >= 12 for a, b in zip(cols, cols[1:]))

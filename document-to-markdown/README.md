@@ -131,6 +131,8 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 
 ## Limits
 
+- Pages on yellowed or coloured paper and pale copies are read once more with higher contrast when the first reading gives
+  almost nothing. A page where something is visible but could not be read is named in `warnings`; a blank sheet is not.
 - Numbers in scanned tables are read twice. Where the two readings differ, both are in `warnings` (`Qty 72 or 12`); a
   table with fewer rows than lines of text is reported too. A misread letter in a name gives no warning.
 - Article codes in scanned tables: many letters look the same in Latin and Cyrillic (`BK-101`), so a code takes the alphabet

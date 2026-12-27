@@ -23,7 +23,8 @@ from PIL import Image, ImageFilter, ImageOps
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
-from .pages import is_blank, nearly_empty, page_starts
+from .contrast import few, is_text, stronger
+from .pages import look, nearly_empty, page_starts
 from .ruled import is_chart, plain_tables, ruled_tables
 
 PDF_EXT = {'.pdf'}
@@ -199,21 +200,25 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
             text_md = '' if ocr_mode == 'always' else _pdf_page_markdown(page, body_size)
             need_ocr = ocr_mode == 'always' or (ocr_mode == 'auto' and (
                 _looks_scanned(page, text_md) or unknown > max(len(page.chars) * 3, MIN_TEXT_CHARS)))
-            img = None
+            img, state = None, ''
             if need_ocr:
                 if doc is None:
                     doc = pdfium.PdfDocument(path, password=password or None)
                 img = doc[idx].render(scale=OCR_DPI / 72).to_pil()
-                if is_blank(img):       # a blank sheet of a scan: nothing to recognize, not charged as OCR
+                state = look(img)
+                if state == 'blank':       # a blank sheet of a scan: nothing to recognize, not charged as OCR
                     need_ocr, text_md = False, ''
             if page_budget and not page_budget(0 if need_ocr else 1, 1 if need_ocr else 0):
                 res.warnings.append(f'stopped at page {n}: maximum charge per run reached')
                 break
             if need_ocr:
-                text_md = own = _ocr_image(img, langs, check)
+                text_md = own = _ocr_image(img, langs, check, state == 'faint')
                 if remove_hf:
                     ocr_texts.append(len(parts))
-                res.ocr_pages += 1
+                if state == 'faint' and not own.strip():       # nothing could be read: not charged as OCR
+                    res.page_count += 1
+                else:
+                    res.ocr_pages += 1
             else:
                 res.page_count += 1
                 if unknown:
@@ -512,7 +517,18 @@ def _cell(c) -> str:
 
 # ---------------------------------------------------------------- OCR
 
-def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None) -> str:
+def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None, faint: bool = False) -> str:
+    text = '' if faint else _ocr_once(img, langs, check)
+    if few(text):       # pale print or coloured paper: once more with the marks darkened
+        strong = stronger(ImageOps.exif_transpose(img))
+        data = _tesseract_data(strong, langs)
+        if is_text(data, text):
+            return _ocr_once(strong, langs, check, data)
+    return text
+
+
+def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None, data: dict | None = None) -> str:
+    """`data`: words of this very image, when they are known already."""
     img = ImageOps.exif_transpose(img).convert('L')
     grids = []
     try:
@@ -523,7 +539,7 @@ def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None) -> 
         grids = []
     if grids:
         return _ocr_with_grids(straight, grids, langs, check=check)
-    data = _tesseract_data(img, langs)
+    data = data or _tesseract_data(img, langs)
     try:
         if _find_borderless(data):   # columns of words without rules: read again on the straightened page
             straight = _deskew(img)
@@ -627,7 +643,9 @@ def _find_borderless(d: dict) -> list[tuple[list[int], list[int]]]:
         pad = int(0.3 * hmed)
         xs = [cols[0][0] - pad] + [(a[1] + b[0]) // 2 for a, b in zip(cols, cols[1:])] + [cols[-1][1] + pad]
         ys = ([run[0][0] - pad] + [(a[1] + b[0]) // 2 for a, b in zip(run, run[1:])] + [run[-1][1] + pad])
-        grids.append((ys, xs))
+        ys, xs = _apart(sorted(ys)), _apart(sorted(xs))      # handwriting and ornaments give rows without height
+        if len(ys) > BL_MIN_ROWS and len(xs) > BL_MIN_COLS:
+            grids.append((ys, xs))
     return grids
 
 

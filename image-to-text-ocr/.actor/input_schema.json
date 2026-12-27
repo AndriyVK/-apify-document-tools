@@ -160,6 +160,12 @@
             "description": "Detect pages scanned sideways or upside down and rotate them before OCR (a bit slower).",
             "default": false
         },
+        "searchablePdf": {
+            "title": "Searchable PDF",
+            "type": "boolean",
+            "description": "Also save every file as a PDF that looks like the original and has the recognized text under the page: you can search, select and copy it. One PDF per source file, link in pdfUrl. No extra charge.",
+            "default": false
+        },
         "includeLines": {
             "title": "Include lines",
             "type": "boolean",

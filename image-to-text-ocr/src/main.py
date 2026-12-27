@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import tempfile
 
 import httpx
 from apify import Actor
 
 from .download import DownloadError, download
-from .ocr import OcrError, detect_kind, iter_pages, ocr, rotate_upright
+from .ocr import OcrError, detect_kind, iter_pages, ocr, rotate_upright, text_length
+from .searchable import SearchablePdf
 
 EVENT_IMAGE = 'image'
 LANGS = {'eng', 'ukr', 'rus', 'deu', 'fra', 'spa', 'ita', 'por', 'pol', 'nld', 'ces', 'slk', 'tur', 'ron', 'hun',
@@ -24,6 +26,11 @@ def _sources(inp: dict) -> list[str]:
         if isinstance(url, str) and url.strip():
             urls.append(url.strip())
     return urls
+
+
+async def _save(store, key: str | None, pdf: SearchablePdf | None) -> None:
+    if pdf is not None and pdf.pages:
+        await store.set_value(key, await asyncio.to_thread(pdf.save), content_type='application/pdf')
 
 
 async def main() -> None:
@@ -44,6 +51,8 @@ async def main() -> None:
         with_lines = bool(inp.get('includeLines', True))
         with_words = bool(inp.get('includeWords', False))
         alphabet = str(inp.get('codeAlphabet') or 'auto')
+        make_pdf = bool(inp.get('searchablePdf', False))
+        store = await Actor.open_key_value_store() if make_pdf else None
         auto_rotate = bool(inp.get('autoRotate', False))
 
         charging = Actor.get_charging_manager()
@@ -57,10 +66,16 @@ async def main() -> None:
                         Actor.log.warning('Maximum charge per run reached, remaining files were skipped.')
                         break
                     src = os.path.join(tmp, f'in-{idx:04d}')
+                    pdf = key = pdf_url = None
                     try:
                         name, _ = await download(client, url, src)
                         kind = await asyncio.to_thread(detect_kind, src)
                         page_iter = iter_pages(src, kind, pages, left)
+                        if make_pdf:
+                            stem = os.path.splitext(name or '')[0]
+                            pdf = await asyncio.to_thread(SearchablePdf, src, kind, stem)
+                            key = f'{idx:04d}-{re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")[:60] or "scan"}.pdf'
+                            pdf_url = await store.get_public_url(key)
                         while True:
                             nxt = await asyncio.to_thread(next, page_iter, None)
                             if nxt is None:
@@ -70,7 +85,11 @@ async def main() -> None:
                             if auto_rotate:
                                 img, rotated = await asyncio.to_thread(rotate_upright, img)
                             res = await asyncio.to_thread(ocr, img, lang, psm, with_words,
-                                                          code_alphabet=alphabet)
+                                                          code_alphabet=alphabet, layer=make_pdf)
+                            if make_pdf:
+                                own = await asyncio.to_thread(text_length, src, page) if kind == 'pdf' else 0
+                                await asyncio.to_thread(pdf.add, page, img, rotated, res.pop('_layer'), own)
+                                res['pdfUrl'] = pdf_url
                             item = {'url': url, 'fileName': name or None, 'kind': kind, 'page': page,
                                     'totalPages': total, 'languages': langs, **res}
                             if auto_rotate:
@@ -81,7 +100,9 @@ async def main() -> None:
                             # One event per OCR'd image or page, after the result is saved
                             await Actor.charge(EVENT_IMAGE)
                             done += 1
+                        await _save(store, key, pdf)
                     except (DownloadError, OcrError, httpx.HTTPError) as e:
+                        await _save(store, key, pdf)      # the pages that were read before the error
                         failed += 1
                         await Actor.push_data({'url': url, 'error': str(e) or type(e).__name__})
                         continue
