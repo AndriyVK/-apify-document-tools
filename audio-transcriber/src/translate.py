@@ -14,6 +14,10 @@ CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions'
 MODEL = os.environ.get('TRANSLATE_MODEL', 'qwen/qwen3.8-27b')
 # Same quality checked 16.11.2026 on the same transcript (13/13 lines into Ukrainian); used when MODEL is rate-limited
 MODELS = [MODEL] + [m for m in ('openai/gpt-oss-120b', 'openai/gpt-oss-20b') if m != MODEL]
+# The same three models on Cloudflare, when its key is set. After all of Groq's: the free amount there is one for speech and text
+SPARE = {'cloudflare/' + m: m for m in ('@cf/qwen/qwen3.8-27b', '@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b')}
+if os.environ.get('CLOUDFLARE_API_TOKEN') and os.environ.get('CLOUDFLARE_ACCOUNT_ID'):
+    MODELS += list(SPARE)
 _blocked: dict[str, float] = {}   # model -> monotonic time it may be used again
 BATCH = 40           # segments per request: keeps answers short enough to stay reliable
 MAX_RETRIES = 5
@@ -28,11 +32,20 @@ class TranslationError(Exception):
     pass
 
 
-def _headers() -> dict:
+def _headers(model: str = '') -> dict:
     h = {'Content-Type': 'application/json'}
+    if model in SPARE:
+        h['Authorization'] = 'Bearer ' + os.environ['CLOUDFLARE_API_TOKEN']
+        return h
     if os.environ.get('GROQ_API_KEY'):  # on Apify; locally a proxy may add the header instead
         h['Authorization'] = 'Bearer ' + os.environ['GROQ_API_KEY']
     return h
+
+
+def _url(model: str) -> str:
+    if model in SPARE:
+        return f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
+    return CHAT_URL
 
 
 def _chat(client: httpx.Client, prompt: str) -> str:
@@ -40,27 +53,30 @@ def _chat(client: httpx.Client, prompt: str) -> str:
     minute, 1,000 requests a day on the current plan), so a limited model hands over to the next one at once; the run
     waits only when every model is limited."""
     last, empty = 'no answer', set()   # models that answered this prompt with nothing (gpt-oss sometimes does)
-    for attempt in range(MAX_RETRIES * 2):
+    for attempt in range(MAX_RETRIES * 2 + len(SPARE)):
         now = time.monotonic()
         ready = [m for m in MODELS if _blocked.get(m, 0) <= now and m not in empty]
         if not ready and len(empty) == len(MODELS):
             raise TranslationError('the translation service returned empty answers')
         if not ready:
             wait = min(_blocked[m] for m in MODELS if m not in empty) - now
-            if wait > 300:
+            if wait > 90:
                 raise TranslationError('the translation service is at its usage limit right now; try again later')
             time.sleep(max(wait, 1))
             continue
         model = ready[0]
-        body = {'model': model, 'temperature': 0.2, 'messages': [{'role': 'user', 'content': prompt}]}
+        body = {'model': SPARE.get(model, model), 'temperature': 0.2, 'messages': [{'role': 'user', 'content': prompt}]}
         if 'qwen' in model:
             body['reasoning_effort'] = 'none'  # qwen thinks aloud by default: slow and costly
         elif 'gpt-oss' in model:
             body['reasoning_effort'] = 'low'
         try:
-            r = client.post(CHAT_URL, json=body, headers=_headers())
+            r = client.post(_url(model), json=body, headers=_headers(model))
         except httpx.HTTPError as e:
             last = str(e)
+            _blocked[model] = time.monotonic() + 30
+            if len(ready) > 1:
+                continue
             time.sleep(min(30, 3 * 2 ** min(attempt, 3)))
             continue
         if r.status_code == 200:
@@ -75,9 +91,13 @@ def _chat(client: httpx.Client, prompt: str) -> str:
                 wait = float(r.headers.get('retry-after') or 0)
             except ValueError:
                 wait = 0
-            if 'per day' in r.text:
+            if 'per day' in r.text or model in SPARE and r.status_code == 429:      # a daily amount
                 wait = max(wait, 3600)
             _blocked[model] = time.monotonic() + (wait or min(30, 3 * 2 ** min(attempt, 3)))
+            last = f'HTTP {r.status_code}'
+            continue
+        if model in SPARE:                  # a spare way must not spoil the run
+            _blocked[model] = time.monotonic() + 86400
             last = f'HTTP {r.status_code}'
             continue
         if r.status_code in (401, 403):

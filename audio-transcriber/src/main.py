@@ -13,8 +13,10 @@ from apify import Actor
 from .crosscheck import compare
 from .download import DownloadError, download
 from .podcast import FeedError, episodes
+from .report import Report, ReportError, state, unclear_part
+from .speech import MODELS
 from .transcribe import TranscriptionError, iso_language as _iso, to_srt, to_vtt, transcribe
-from .translate import LANGUAGES, TranslationError, summarize, translate
+from .translate import LANGUAGES, summarize, translate
 
 EVENT_MINUTE = 'audio-minute'
 EXAMPLE_SOURCE = 'https://api.apify.com/v2/key-value-stores/FloomuI2DrQCJazY8/records/speech-en.mp3'  # schema default
@@ -50,6 +52,11 @@ async def main() -> None:
             await Actor.fail(status_message=f'Unknown "translateTo" language "{target}". '
                                             f'Use one of: {", ".join(sorted(LANGUAGES))}.')
             return
+        try:
+            report = Report(inp)
+        except ReportError as e:
+            await Actor.fail(status_message=f'Input {e}.')
+            return
         want_summary = bool(inp.get('summarize'))
         want_words = bool(inp.get('wordTimestamps'))
         max_episodes = min(max(int(inp.get('maxEpisodesPerFeed') or 3), 1), 100)
@@ -75,7 +82,8 @@ async def main() -> None:
                     Actor.log.info(f'{feed}: {len(eps)} episode(s)')
                 except FeedError as e:
                     failed += 1
-                    await Actor.push_data({'feedUrl': feed, 'error': str(e)})
+                    await Actor.push_data({'feedUrl': feed, 'status': 'error', 'error': str(e)})
+                    report.error(feed, str(e))
             for idx, job in enumerate(jobs, 1):
                 target = target_in
                 url = job['url']
@@ -83,6 +91,8 @@ async def main() -> None:
                 left = charging.calculate_max_event_charge_count_within_limit(EVENT_MINUTE)
                 if left == 0:
                     Actor.log.warning('Maximum charge per run reached, remaining files were skipped.')
+                    for rest in jobs[idx - 1:]:
+                        report.skipped(rest['url'], 'maximum charge per run reached')
                     break
                 started = time.monotonic()
                 with tempfile.TemporaryDirectory() as tmp:
@@ -93,18 +103,22 @@ async def main() -> None:
                                                       prompt=prompt, max_minutes=left, word_timestamps=want_words)
                     except (DownloadError, TranscriptionError, httpx.HTTPError) as e:
                         failed += 1
-                        item['error'] = str(e) or type(e).__name__
+                        item.update(status='error', error=str(e) or type(e).__name__)
+                        report.error(url, item['error'])
                         Actor.log.warning(f'{url}: {item["error"]}')
                         await Actor.push_data(item)
                         continue
                     checked, warnings, minutes = None, [], res['minutes']
                     if cross_check and res['segments']:
                         # the second model on the same audio, charged like the first recognition
-                        if left is None or left >= 2 * minutes:
+                        second = MODELS['fast' if quality == 'accurate' else 'accurate']
+                        if second in res['model']:
+                            warnings.append('cross-check skipped: the first transcript already needed the second model')
+                        elif left is None or left >= 2 * minutes:
                             try:
                                 res2 = await asyncio.to_thread(
                                     transcribe, src, tmp, quality='fast' if quality == 'accurate' else 'accurate',
-                                    language=language, prompt=prompt, max_minutes=minutes)
+                                    language=language, prompt=prompt, max_minutes=minutes, only=True)
                                 checked = {'model': res2['model'], **compare(res['segments'], res2['segments']),
                                            'text': res2['text']}
                                 minutes *= 2
@@ -112,7 +126,8 @@ async def main() -> None:
                                 warnings.append(f'cross-check failed: {e}')
                         else:
                             warnings.append('cross-check skipped: maximum charge per run')
-                item.update(fileName=name or None, language=res['language'], durationSeconds=res['duration'],
+                status = state(res['segments'], res['confidence'], res['truncated'], res['sound'], report.limit)
+                item.update(fileName=name or None, status=status, confidence=res['confidence'], language=res['language'] if res['segments'] else None, durationSeconds=res['duration'],
                             billedMinutes=minutes, model=res['model'], text=res['text'],
                             segments=res['segments'], seconds=round(time.monotonic() - started, 1))
                 if res.get('gaps'):
@@ -146,9 +161,19 @@ async def main() -> None:
                         warnings.append(f'summary failed: {e}')
                 if checked:
                     item['crossCheck'] = checked
+                for note in warnings:       # something that was asked for and not done
+                    report.skipped(url, note)
+                report.file(url, status, res['confidence'], res['text'], f"{name}\n{item.get('title') or ''}")
+                if res['segments'] and (unclear := unclear_part(res.get('gaps'), res['duration'])):
+                    report.unclear(url, unclear)
+                    warnings.append(f'{unclear:g} seconds have sound but no clear speech (see "gaps"): listen to them')
+                if status == 'low_confidence':
+                    warnings.append(f"the speech was recognised with low confidence ({res['confidence']:g} of 100): listen to it")
                 if res['truncated']:
                     warnings.insert(0, f"only the first {res['minutes']} minutes were transcribed: "
-                                       'maximum charge per run reached')
+                                       + (res['stopped'] or 'maximum charge per run reached'))
+                if MODELS.get(quality, MODELS['accurate']) != res['model']:
+                    warnings.append(f"recognised by {res['model']}: the chosen model was at its usage limit")
                 if warnings:
                     item['warnings'] = warnings
                 if want_subs and res['segments']:
@@ -169,4 +194,11 @@ async def main() -> None:
                 await Actor.charge(EVENT_MINUTE, count=minutes)
                 ok += 1
                 Actor.log.info(f"{url}: {res['duration']:.0f}s, {res['language']}, {len(res['segments'])} segments")
-        await Actor.set_status_message(f'Transcribed {ok} file(s), failed {failed}.')
+        result = report.result()
+        if report.wanted:
+            await Actor.set_value('REPORT', result)
+        message = f'Transcribed {ok} file(s){report.summary()}, failed {failed}.'
+        if report.fail and not result['passed']:        # everything is saved: only the state of the run tells CI to stop
+            await Actor.fail(status_message=f'Check not passed, {result["problemCount"]} problem(s), see REPORT. {message}')
+            return
+        await Actor.set_status_message(message)

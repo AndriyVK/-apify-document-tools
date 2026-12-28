@@ -8,8 +8,6 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .contrast import LONG_SIDE, at_most, darker
-
 WIDTH = 1000        # pixels for the width of the paper: letters of a receipt are then as high as Tesseract likes them
 
 
@@ -64,28 +62,6 @@ def back(data: dict, matrix: np.ndarray) -> dict:
         out['left'][i], out['top'][i] = round(float(x0)), round(float(y0))
         out['width'][i], out['height'][i] = max(round(float(x1 - x0)), 1), max(round(float(y1 - y0)), 1)
     return out
-
-
-def marked_area(page: Image.Image) -> tuple[int, int, int, int] | None:
-    """The only small place of an almost empty page with something on it: a stamp, one word, a page number."""
-    small = at_most(page, LONG_SIDE)
-    marks = cv2.GaussianBlur(darker(small).astype(np.float32), (0, 0), 2)
-    noise = 1.4826 * float(np.median(np.abs(marks - np.median(marks))))
-    mask = (marks > max(10, 6 * noise)).astype(np.uint8)
-    h, w = mask.shape
-    mask[:h // 25] = mask[h - h // 25:] = 0
-    mask[:, :w // 25] = mask[:, w - w // 25:] = 0
-    mask = cv2.morphologyEx(cv2.dilate(mask, np.ones((9, 35))), cv2.MORPH_OPEN, np.ones((5, 5)))
-    boxes = [b for b in cv2.connectedComponentsWithStats(mask)[2][1:] if b[4] >= 600]
-    if not boxes:
-        return None
-    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    x1, y1 = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
-    if (x1 - x0) * (y1 - y0) > 0.3 * w * h:
-        return None
-    k = page.width / w
-    return (max(int((x0 - 25) * k), 0), max(int((y0 - 25) * k), 0), min(int((x1 + 25) * k), page.width),
-            min(int((y1 + 25) * k), page.height))
 
 
 def sure_words(data: dict) -> int:

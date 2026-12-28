@@ -91,6 +91,17 @@
             "error": {
                 "type": "string",
                 "description": "Why the video could not be transcribed (not charged)"
+            },
+            "status": {
+                "type": "string",
+                "description": "ok, low_confidence, silent, no_speech (sound, but no speech), incomplete (stopped by the charge limit) or error"
+            },
+            "confidence": {
+                "type": [
+                    "number",
+                    "null"
+                ],
+                "description": "Average confidence of speech recognition, 0-100; null for captions and files without speech"
             }
         },
         "required": [
@@ -103,6 +114,7 @@
             "transformation": {
                 "fields": [
                     "url",
+                    "status",
                     "platform",
                     "title",
                     "language",
@@ -141,6 +153,9 @@
                     },
                     "error": {
                         "label": "Error"
+                    },
+                    "status": {
+                        "label": "Status"
                     }
                 }
             }

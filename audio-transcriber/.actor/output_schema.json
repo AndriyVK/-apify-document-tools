@@ -14,6 +14,12 @@
             "title": "Subtitle files",
             "description": "SRT and VTT files in the run's key-value store.",
             "template": "{{links.apiDefaultKeyValueStoreUrl}}/keys"
+        },
+        "report": {
+            "type": "string",
+            "title": "Check of the run",
+            "description": "Record REPORT (when a check setting is used): passed, files by status, problems.",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT"
         }
     }
 }

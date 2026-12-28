@@ -147,14 +147,14 @@ async def main() -> None:
                                                       code_alphabet=alphabet)
                     except (ConversionError, httpx.HTTPError) as e:
                         failed += 1
-                        item.update(error=str(e) or type(e).__name__)
+                        item.update(status='error', error=str(e) or type(e).__name__)
                         Actor.log.warning(f'{url}: {e}')
                         report.error(url, item['error'])
                         await Actor.push_data(item)
                         continue
                     except Exception as e:  # noqa: BLE001 - one odd file must not stop the run for the others
                         failed += 1
-                        item.update(error=f'the document could not be converted ({type(e).__name__}); it is not charged')
+                        item.update(status='error', error=f'the document could not be converted ({type(e).__name__}); it is not charged')
                         Actor.log.exception(f'{url}: unexpected error')
                         report.error(url, item['error'])
                         await Actor.push_data(item)
@@ -163,6 +163,9 @@ async def main() -> None:
                 # formats without pages are one page of text
                 checks = res.checks or [(None, md, None, not md.strip(), False)]
                 states = [page_status(text, conf, blank, content, report.limit) for _, text, conf, blank, content in checks]
+                # text of a scan without a known confidence is not to be trusted either
+                states = ['low_confidence' if s == 'ok' and p['source'] == 'ocr' and p.get('confidence') is None else s
+                          for s, p in zip(states, res.pages)] or states
                 for (page, text, conf, *_), status in zip(checks, states):
                     report.page(url, page, status, conf, text)
                 if res.cut:

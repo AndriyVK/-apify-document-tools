@@ -1,9 +1,10 @@
 """Blank sheets as scanners and phones give them, and pages that must not be taken for blank."""
 import numpy as np
+import pytesseract
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from src.contrast import look
-from src.ocr import judge, ocr
+from src.contrast import look, marked_area, only_there
+from src.ocr import judge, ocr, rotation_hint
 
 
 def picture(a):
@@ -58,3 +59,35 @@ def test_one_word_on_a_page():
     curve = [(300 + i * 8, 1100 + int(60 * np.sin(i / 2.3) * np.cos(i / 5))) for i in range(50)]
     img = shaded(lambda d, f: d.line(curve, fill=255, width=4), 150)
     assert judge(img, ocr(img, 'eng')) == 'unread'          # a signature gives no words
+
+
+def paper(rows, stamp=None, noise=0.0, ink=245, base=255):
+    img = Image.new('L', (1000, 1400), base)
+    d, font = ImageDraw.Draw(img), ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 26)
+    for i in range(rows):
+        d.text((80, 80 + i * 60), f'Stock record number {1000 + i} red box', fill=ink, font=font)
+    if stamp:
+        d.text((600, 1300), stamp, fill=60, font=font)
+    return picture(np.asarray(img, float) + np.random.default_rng(4).normal(0, noise, (1400, 1000)))
+
+
+def test_a_stamp_does_not_hide_pale_lines():
+    img = paper(20, 'RECEIVED')
+    assert not only_there(img, marked_area(img))
+    res = ocr(img, 'eng')
+    assert res['text'].count('Stock') == 20 and 'RECEIVED' in res['text']
+    img = paper(1, 'RECEIVED', 8, 222, 240)
+    assert not only_there(img, marked_area(img))
+
+
+def test_an_empty_sheet_is_read_once(monkeypatch):
+    calls = []
+    read = pytesseract.image_to_data
+    monkeypatch.setattr(pytesseract, 'image_to_data', lambda img, **k: calls.append(img.size) or read(img, **k))
+    monkeypatch.setattr(pytesseract, 'image_to_osd', lambda *a, **k: calls.append('osd') or {})
+    for img, most in ((paper(0, None, 8, base=240), 1), (paper(0, 'RECEIVED', 8, base=240), 2)):
+        calls.clear()
+        res = ocr(img, 'eng')
+        rotation_hint(img, res)
+        assert len([c for c in calls if c == img.size or c == 'osd']) == 1 and len(calls) <= most
+        assert judge(img, res) == ('ok' if 'RECEIVED' in res['text'] else 'blank') and '_look' not in res

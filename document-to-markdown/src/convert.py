@@ -23,7 +23,7 @@ from PIL import Image, ImageFilter, ImageOps
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
-from .contrast import few, is_text, look, probe, stronger
+from .contrast import few, is_text, look, marked_area, only_there, probe, stronger
 from .pages import nearly_empty, page_starts
 from .ruled import is_chart, plain_tables, ruled_tables
 
@@ -574,11 +574,30 @@ def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None, fai
                seen: dict | None = None) -> str:
     """`seen`: gets 'confidence', the average confidence of the words, 0-100."""
     text = '' if faint else _ocr_once(img, langs, check, seen)
+    if few(text):
+        page = ImageOps.exif_transpose(img).convert('L')
+        if box := marked_area(page):       # one word or a stamp on an almost empty sheet: only this place is read
+            word = '' if text.strip() else _one_place(page.crop(box), langs, seen)
+            if only_there(page, box):
+                return text if text.strip() else word
     if few(text):       # pale print or coloured paper: once more with the marks darkened
         strong = stronger(ImageOps.exif_transpose(img))
         if is_text(_tesseract_data(probe(strong), langs), text):
             return _ocr_once(strong, langs, check, seen)
     return text
+
+
+def _one_place(crop: Image.Image, langs: str, seen: dict | None) -> str:
+    """The words Tesseract is sure of, '' when there is none of three letters and more."""
+    try:
+        data = pytesseract.image_to_data(crop, lang=langs, config='--psm 6', output_type=pytesseract.Output.DICT)
+    except pytesseract.TesseractError as e:
+        raise ConversionError(f'OCR failed: {e}') from e
+    data['text'] = [t if float(c) >= 60 else '' for t, c in zip(data['text'], data['conf'])]
+    if not any(float(c) >= 70 and re.search(r'[^\W_]{3,}', t) for t, c in zip(data['text'], data['conf'])):
+        return ''
+    _note_confidence(data, seen)
+    return _data_text(data).strip()
 
 
 def _note_confidence(data: dict, seen: dict | None) -> None:

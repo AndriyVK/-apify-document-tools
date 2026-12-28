@@ -41,4 +41,4 @@ def test_bad_input_and_defaults():
         with pytest.raises(ReportError):
             Report({'expectedWords': bad})
     r = Report({})
-    assert r.fail is False and r.limit == 60 and r.result()['passed'] is True and r.result()['minConfidence'] is None
+    assert r.fail is False and r.limit == 60 and r.result()['passed'] is True and r.result()['minConfidence'] == 60

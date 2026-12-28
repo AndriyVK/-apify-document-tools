@@ -108,7 +108,7 @@ class Report:
                                  'message': 'no such page or file was read in this run'})
         return {'passed': not found, 'pages': sum(self.counts.values()), 'ok': self.counts['ok'], 'blank': self.counts['blank'],
                 'lowConfidence': self.counts['low_confidence'], 'unread': self.counts['unread'], 'failedFiles': self.errors,
-                'minConfidence': self.least, 'problemCount': found, 'problems': problems}
+                'minConfidence': self.limit, 'problemCount': found, 'problems': problems}
 
     def summary(self) -> str:
         """', 1 blank, 2 with low confidence' for the status message."""

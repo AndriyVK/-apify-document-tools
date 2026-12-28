@@ -7,18 +7,13 @@ import math
 import os
 import re
 import subprocess
-import time
 
 import httpx
 
-GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
-MODELS = {'accurate': 'whisper-large-v3', 'fast': 'whisper-large-v3-turbo'}
+from .speech import MODELS, ServiceLimit, TranscriptionError
+from .speech import recognise as transcribe_chunk
+
 CHUNK_SECONDS = 600          # 10-minute chunks: ~2.4 MB each at 32 kbit/s, far below the 25 MB API limit
-MAX_RETRIES = 6
-
-
-class TranscriptionError(Exception):
-    pass
 
 
 def probe_duration(path: str) -> float:
@@ -62,44 +57,6 @@ def make_chunks(path: str, outdir: str, duration: float) -> list[tuple[str, floa
     return chunks
 
 
-def transcribe_chunk(client: httpx.Client, path: str, *, model: str, language: str | None, prompt: str | None,
-                     words: bool = False) -> dict:
-    data = {'model': model, 'response_format': 'verbose_json', 'temperature': '0'}
-    if words:
-        data['timestamp_granularities[]'] = ['word', 'segment']
-    if language:
-        data['language'] = language
-    if prompt:
-        data['prompt'] = prompt[:1200]   # user vocabulary (400) + place names (~350) + the previous chunk's end (200)
-    headers = {}
-    if os.environ.get('GROQ_API_KEY'):  # on Apify; locally a proxy may add the header instead
-        headers['Authorization'] = 'Bearer ' + os.environ['GROQ_API_KEY']
-    for attempt in range(MAX_RETRIES):
-        with open(path, 'rb') as f:
-            r = client.post(GROQ_URL, data=data, files={'file': (os.path.basename(path), f, 'audio/mpeg')},
-                            headers=headers)
-        if r.status_code == 200:
-            return r.json()
-        if r.status_code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES - 1:
-            wait = _retry_after(r.headers) or min(60, 5 * 2 ** attempt)
-            if wait > 300:
-                raise TranscriptionError('the speech service is at its usage limit right now; try again later')
-            time.sleep(wait)
-            continue
-        if r.status_code in (401, 403):
-            raise TranscriptionError('speech service authorisation failed (Actor configuration problem)')
-        raise TranscriptionError(f'speech service error HTTP {r.status_code}: {r.text[:200]}')
-    raise TranscriptionError('the speech service did not respond, try again later')
-
-
-def _retry_after(headers) -> float | None:
-    value = headers.get('retry-after')
-    try:
-        return float(value) if value else None
-    except ValueError:
-        return None
-
-
 def _silence(seg: dict) -> bool:
     """Whisper's own rule for music or silence it filled with made-up words ("Thank you", "We'll be right back")."""
     return float(seg.get('no_speech_prob') or 0) > 0.6 and float(seg.get('avg_logprob') or 0) < -1
@@ -119,15 +76,40 @@ _STOCK_RE = re.compile(r'^(?:(?:' + '|'.join(re.escape(p) for p in sorted(_STOCK
                        + r')[\s.,!?…]*)+$', re.IGNORECASE)
 
 
+# The credit of a subtitle maker ("Undertexter av ...", "Napisy: ..."): nobody says it, but it closes many training videos
+_CREDIT_RE = re.compile(r'^(?:undertexter|undertekster|teksting|tekstet|napisy|legendas|sottotitoli|ondertiteling|ondertiteld|'
+                        r'titulky|titlovi|altyazı|untertitel|untertitelung|sous-titrage|sous-titres|subtítulos|subtitrare|'
+                        r'subtitrarea|субтитры|субтитри|редактор субтитров|редактор субтитрів|subtitles|captions|transcribed)'
+                        r'\b.{0,60}$', re.IGNORECASE)
+
+
+def _flickers(segments: list[dict]) -> set[int]:
+    """Numbers of segments that belong to a list Whisper writes over knocks and clicks: "18." "19." "20.", many of them
+    lasting almost no time. A person who counts aloud needs a third of a second for every number."""
+    short = [float(s.get('end') or 0) - float(s.get('start') or 0) < 0.12 for s in segments]
+    digits = [not re.search(r'[^\W\d_]', s.get('text') or '') for s in segments]
+
+    def runs(flags):
+        start = None
+        for i, flag in enumerate([*flags, False]):
+            if flag and start is None:
+                start = i
+            elif not flag and start is not None:
+                yield range(start, i)
+                start = None
+    out = {i for r in runs(short) if len(r) >= 5 for i in r}
+    return out | {i for r in runs(digits) if len(r) >= 5 and sum(short[k] for k in r) >= 3 for i in r}
+
+
 def _made_up(seg: dict, text: str) -> bool:
     """A stock phrase where the audio shows no clear speech, or one stretched over a long stretch of audio."""
     plain = re.sub(r'[\[\]()♪*#~-]', ' ', text).strip()
-    if not plain:
-        return True                                   # "(music)", "♪♪"
+    if not re.search(r'\w', plain):
+        return True                                   # "(music)", "♪♪", "."
     length = float(seg.get('end') or 0) - float(seg.get('start') or 0)
     if length > 20 and len(plain) < length:          # under 1 character a second for 20+ s: speech runs 10-15 a second
         return True
-    if not _STOCK_RE.match(plain):
+    if not _STOCK_RE.match(plain) and not _CREDIT_RE.match(plain):
         return False
     return (float(seg.get('no_speech_prob') or 0) > 0.3 or float(seg.get('avg_logprob') or 0) < -0.7
             or length > 3 + len(plain) / 4)            # a few words over many seconds: nobody is saying them
@@ -216,7 +198,19 @@ _ISO = {'english': 'en', 'ukrainian': 'uk', 'russian': 'ru', 'german': 'de', 'fr
         'chinese': 'zh', 'japanese': 'ja', 'korean': 'ko'}
 GAP_SECONDS = 5.0      # a stretch this long with no text, or almost none, is checked for missed speech
 MIN_SPEECH = 2.0       # ...and re-recognised when it holds at least this many seconds of sound
-MAX_GAPS = 30          # checks per file at most
+MAX_GAPS = 8           # checks per file at most: every one is a request, and the day has a limit of them
+
+
+def _sure(seg: dict) -> float:
+    """How sure Whisper is of a segment, 0-100."""
+    return 100 * math.exp(min(float(seg.get('avg_logprob') or 0), 0))
+
+
+def _mean(segments: list[dict]) -> float | None:
+    """Average confidence, long segments count more. Takes the working field out of the segments."""
+    marks = [(s.pop('_sure', None), len(s['text'])) for s in segments]
+    marks = [(c, n) for c, n in marks if c is not None and n]
+    return round(sum(c * n for c, n in marks) / sum(n for _, n in marks), 1) if marks else None
 
 
 def _sound_seconds(path: str, start: float, length: float) -> float:
@@ -257,23 +251,35 @@ def _fill_gaps(client, path: str, workdir: str, segments: list[dict], duration: 
     """Re-recognises stretches where Whisper wrote nothing or one word over seconds of sound (it sometimes skips a
     sentence or two). Returns the segments with the found speech put in, and the list of such places."""
     gaps, replace, add = [], set(), []
-    for n, (start, end, idx) in enumerate(_candidates(segments, duration)):
-        if n >= MAX_GAPS or _sound_seconds(path, start, end - start) < MIN_SPEECH:
+    asked = 0
+    for n, (start, end, idx) in enumerate(_candidates(segments, duration)[:60]):
+        if _sound_seconds(path, start, end - start) < MIN_SPEECH:
             continue
+        place = {'start': round(start, 2), 'end': round(end, 2), 'status': 'unclear',
+                 'text': segments[idx]['text'] if idx is not None else ''}
+        if asked >= MAX_GAPS:       # named, but not listened to again
+            gaps.append(place)
+            continue
+        asked += 1
         cut = os.path.join(workdir, f'gap-{n:03d}.mp3')
         lo, hi = start, min(duration, end + 0.3)   # no margin before: it brought back the previous sentence's end
         r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{lo:.3f}', '-t', f'{hi - lo:.3f}', '-i', path,
                             '-vn', '-ac', '1', '-ar', '16000', '-b:a', '32k', cut], capture_output=True, timeout=300)
         if r.returncode != 0 or not os.path.exists(cut):
             continue
-        res = transcribe_chunk(client, cut, model=model, language=language, prompt=None)
+        try:
+            res = transcribe_chunk(client, cut, model=model, language=language, prompt=None)
+        except TranscriptionError:      # an extra check must not cost the transcript
+            gaps.append(place)
+            asked = MAX_GAPS
+            continue
         found = []
         for s in res.get('segments') or []:
             text = (s.get('text') or '').strip()
             if (text and not _silence(s) and not _made_up(s, text) and float(s.get('no_speech_prob') or 0) < 0.5
                     and float(s.get('avg_logprob') or 0) > -1.0):
                 found.append({'start': round(lo + float(s['start']), 2), 'end': round(min(lo + float(s['end']), hi), 2),
-                              'text': text})
+                              'text': text, '_sure': _sure(s)})
         old = segments[idx]['text'] if idx is not None else ''
         new = ' '.join(s['text'] for s in found)
         if len(new) >= max(20, 3 * len(old)):
@@ -290,13 +296,13 @@ def _fill_gaps(client, path: str, workdir: str, segments: list[dict], duration: 
 
 def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: str | None = None,
                prompt: str | None = None, max_minutes: int | None = None, media_seconds: float | None = None,
-               word_timestamps: bool = False) -> dict:
+               word_timestamps: bool = False, only: bool = False) -> dict:
     """Returns {'text', 'segments', 'language', 'duration', 'minutes', 'truncated', 'model', 'gaps'}. media_seconds: the video's own
     length from the site; audio past it (a longer music track) is not transcribed."""
     duration = probe_duration(path)
     if media_seconds and media_seconds > 0:
         duration = min(duration, media_seconds + 1)
-    truncated = False
+    truncated, stopped, used = False, None, []
     if max_minutes is not None and duration > max_minutes * 60:
         duration, truncated = max_minutes * 60.0, True
     model = MODELS.get(quality, MODELS['accurate'])
@@ -306,18 +312,27 @@ def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: 
     with httpx.Client(timeout=httpx.Timeout(300, connect=30)) as client:
         for chunk, offset in make_chunks(path, workdir, duration):
             tail = texts[-1][-200:] if texts else ''
-            res = transcribe_chunk(client, chunk, model=model, language=language,
-                                   prompt=(prompt + ' ' + tail).strip(), words=word_timestamps)
-            if _echoed(res, words):          # the prompt came back instead of the speech: again without it
-                res = transcribe_chunk(client, chunk, model=model, language=language, prompt=tail or None,
-                                       words=word_timestamps)
+            ask = dict(model=model, only=only, words=word_timestamps)
+            try:
+                res = transcribe_chunk(client, chunk, language=language, prompt=(prompt + ' ' + tail).strip(), **ask)
+                if _echoed(res, words):          # the prompt came back instead of the speech: again without it
+                    res = transcribe_chunk(client, chunk, language=language, prompt=tail or None, **ask)
+            except ServiceLimit as e:
+                if offset == 0:
+                    raise
+                # the part that is ready is worth more than an error: only it is returned and charged
+                duration, truncated, stopped = offset, True, str(e)
+                break
+            used.append(res.get('model') or model)
             spoken = iso_language(res.get('language'))
             if not language and spoken in GLOSSARY and _misheard_names(res.get('text') or '', spoken):
                 # detected language with a place name that looks misheard: once more with the language and the names
                 hint = _prompt(None, spoken)
-                again = transcribe_chunk(client, chunk, model=model, language=spoken,
-                                         prompt=(hint + ' ' + tail).strip(), words=word_timestamps)
-                if not _echoed(again, _prompt_words(hint)) and (again.get('text') or '').strip():
+                try:
+                    again = transcribe_chunk(client, chunk, language=spoken, prompt=(hint + ' ' + tail).strip(), **ask)
+                except ServiceLimit:
+                    again = {}
+                if (again.get('text') or '').strip() and not _echoed(again, _prompt_words(hint)):
                     again.setdefault('language', res.get('language'))
                     res = again
             for w in res.get('words') or []:
@@ -327,22 +342,27 @@ def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: 
                                       'word': str(w['word']).strip()})
             detected = detected or res.get('language')
             texts.append((res.get('text') or '').strip())
-            for s in res.get('segments') or []:
+            flickers = _flickers(res.get('segments') or [])
+            for k, s in enumerate(res.get('segments') or []):
                 text = (s.get('text') or '').strip()
-                if _silence(s) or _made_up(s, text):
+                if k in flickers or _silence(s) or _made_up(s, text):
                     continue
                 if segments and segments[-1]['text'] == text and offset + float(s['start']) - segments[-1]['end'] < 2:
                     continue                          # Whisper's repetition loop: the same line again and again
                 if text and offset + float(s['start']) < duration:
                     segments.append({'start': round(offset + float(s['start']), 2),
-                                     'end': round(min(offset + float(s['end']), duration), 2), 'text': text})
+                                     'end': round(min(offset + float(s['end']), duration), 2), 'text': text,
+                                     '_sure': _sure(s)})
         segments, gaps = _fill_gaps(client, path, workdir, segments, duration, model=model,
                                     language=language or _ISO.get((detected or '').lower()))
     # the full text is rebuilt from the kept segments, so dropped made-up lines do not come back through it
     texts = [' '.join(s['text'] for s in segments)] if segments else []
+    confidence = _mean(segments)
+    sound = 0.0 if segments else _sound_seconds(path, 0.0, duration)     # nothing found: silence or music
     out = {'text': '\n'.join(t for t in texts if t), 'segments': segments, 'language': detected,
            'duration': round(duration, 2), 'minutes': max(1, math.ceil(duration / 60)), 'truncated': truncated,
-           'model': model, 'gaps': gaps}
+           'model': ' + '.join(dict.fromkeys(used)) or model, 'stopped': stopped,
+           'gaps': gaps, 'confidence': confidence, 'sound': sound}
     if word_timestamps:
         # words of dropped (made-up, silent) segments are dropped too
         out['words'] = [w for w in all_words

@@ -13,6 +13,8 @@ from apify import Actor
 
 from .crosscheck import compare
 from .fetch import FetchError, audio, captions, info, platform
+from .report import Report, ReportError, state, unclear_part
+from .speech import MODELS
 from .transcribe import TranscriptionError, to_srt, to_vtt, transcribe
 from .translate import LANGUAGES, TranslationError, translate
 
@@ -113,6 +115,11 @@ async def main() -> None:
                                             f'Use one of: {", ".join(LANGUAGES)}.')
             return
         language = (inp.get('language') or '').strip().lower() or None
+        try:
+            report = Report(inp)
+        except ReportError as e:
+            await Actor.fail(status_message=f'Input {e}.')
+            return
         use_captions = inp.get('useCaptions', True)
         max_minutes = int(inp.get('maxDurationMinutes') or 60)
         want_subs = inp.get('subtitles', True)
@@ -127,12 +134,14 @@ async def main() -> None:
         for idx, url in enumerate(urls, 1):
             if _left(charging, EVENT_VIDEO) == 0:
                 Actor.log.warning('Maximum charge per run reached, remaining videos were skipped.')
+                for rest in urls[idx - 1:]:
+                    report.skipped(rest, 'maximum charge per run reached')
                 break
             plat = platform(url)
             item = {'url': url, 'platform': plat}
             started = time.monotonic()
             charges = {}
-            checked, gaps = None, None
+            checked, gaps, confidence, status, other = None, None, None, 'ok', None
             try:
                 data, proxy = await _metadata(url, plat, proxies)
                 duration = float(data.get('duration') or 0)
@@ -171,10 +180,13 @@ async def main() -> None:
                                                       max_minutes=left,
                                                       media_seconds=duration or None)
                         segments, lang, source = res['segments'], _code(res['language']), 'speech-recognition'
-                        gaps = res.get('gaps') or None
+                        gaps, confidence = res.get('gaps') or None, res['confidence']
+                        status = state(segments, confidence, res['truncated'], res['sound'], report.limit)
                         if res['truncated']:
                             item['warnings'] = [f"only the first {res['minutes']} minutes were transcribed: "
-                                                'maximum charge per run reached']
+                                                + (res['stopped'] or 'maximum charge per run reached')]
+                        if MODELS.get(quality, MODELS['accurate']) != res['model']:
+                            other = f"recognised by {res['model']}: the chosen model was at its usage limit"
                         duration = duration or res['duration']
                         if plat == 'youtube':
                             charges[EVENT_YT_MINUTE] = res['minutes']
@@ -184,13 +196,16 @@ async def main() -> None:
                                 charges[EVENT_MINUTE] = res['minutes'] - INCLUDED_MINUTES
                         if cross_check and segments:
                             # the second model on the same audio, charged like the first recognition
-                            if all(_left(charging, e) >= 2 * n for e, n in charges.items()):
+                            if MODELS['fast' if quality == 'accurate' else 'accurate'] in res['model']:
+                                item.setdefault('warnings', []).append(
+                                    'cross-check skipped: the first transcript already needed the second model')
+                            elif all(_left(charging, e) >= 2 * n for e, n in charges.items()):
                                 try:
                                     res2 = await asyncio.to_thread(
                                         transcribe, path, tmp, quality='fast' if quality == 'accurate' else 'accurate',
                                         language=lang if lang and len(lang) <= 3 else language,
                                         prompt=inp.get('vocabulary'), max_minutes=res['minutes'],
-                                        media_seconds=duration or None)
+                                        media_seconds=duration or None, only=True)
                                     checked = {'model': res2['model'], **compare(segments, res2['segments']),
                                                'text': _text(res2['segments'])}
                                     charges = {e: 2 * n for e, n in charges.items()}
@@ -203,11 +218,17 @@ async def main() -> None:
             except (FetchError, TranscriptionError) as e:
                 failed += 1
                 item['error'] = str(e) or type(e).__name__
+                if status in ('silent', 'no_speech'):
+                    report.file(url, status, None, '', item.get('title') or '')
+                else:
+                    status = 'error'
+                    report.error(url, item['error'])
+                item['status'] = status
                 Actor.log.warning(f'{url}: {item["error"]}')
                 await Actor.push_data(item)
                 continue
 
-            item.update(language=lang, transcriptSource=source, text=_text(segments))
+            item.update(status=status, confidence=confidence, language=lang, transcriptSource=source, text=_text(segments))
             if include_segments:
                 item['segments'] = segments
             if gaps:
@@ -240,6 +261,19 @@ async def main() -> None:
                         key = f'{stem}{suffix}.{ext}'
                         await store.set_value(key, body, content_type=f'{ctype}; charset=utf-8')
                         holder[f'{ext}Url'] = await store.get_public_url(key)
+            for note in item.get('warnings') or []:      # something that was asked for and not done
+                if 'already in the target' not in note and 'only the first' not in note:
+                    report.skipped(url, note)
+            report.file(url, status, confidence, item['text'], item.get('title') or '')
+            if other:
+                item.setdefault('warnings', []).append(other)
+            if unclear := unclear_part(gaps, duration):
+                report.unclear(url, unclear)
+                item.setdefault('warnings', []).append(
+                    f'{unclear:g} seconds have sound but no clear speech (see "gaps"): listen to them')
+            if status == 'low_confidence':
+                item.setdefault('warnings', []).append(
+                    f'the speech was recognised with low confidence ({confidence:g} of 100): listen to it')
             item['seconds'] = round(time.monotonic() - started, 1)
             await Actor.push_data(item)
             # Charged after the result is saved; failed videos are free
@@ -247,4 +281,11 @@ async def main() -> None:
                 await Actor.charge(event, count=count)
             ok += 1
             Actor.log.info(f'{url}: {source}, {lang}, {len(segments)} segments, {charges}')
-        await Actor.set_status_message(f'Transcribed {ok} video(s), failed {failed}.')
+        result = report.result()
+        if report.wanted:
+            await Actor.set_value('REPORT', result)
+        message = f'Transcribed {ok} video(s){report.summary()}, failed {failed}.'
+        if report.fail and not result['passed']:        # everything is saved: only the state of the run tells CI to stop
+            await Actor.fail(status_message=f'Check not passed, {result["problemCount"]} problem(s), see REPORT. {message}')
+            return
+        await Actor.set_status_message(message)

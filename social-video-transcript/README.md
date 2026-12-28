@@ -50,6 +50,9 @@ Ukrainian. Recognition in Ukrainian is common; what is rare is translation into 
 | `crossCheck` | Speech recognition only: recognise the audio again with the other model and list where the two disagree (see below). Doubles the recognition price |
 | `subtitles` | Save SRT and VTT files (free) |
 | `includeSegments` | Include timestamped segments, not only the full text |
+| `minConfidence` | Videos with a lower average confidence of recognition (0-100) get the status `low_confidence`; empty = 50 |
+| `expectedWords` / `absentWords` | Words that must, or must not, be in the transcript, see [Check in CI](#check-in-ci) |
+| `failOnProblems` | Finish the run as FAILED when the check finds problems, after all results are saved. Off by default |
 
 ## Output
 
@@ -57,6 +60,8 @@ Ukrainian. Recognition in Ukrainian is common; what is rare is translation into 
 {
   "url": "https://www.tiktok.com/@nasa/video/7698805564884733198",
   "platform": "tiktok",
+  "status": "ok",
+  "confidence": 84.2,
   "title": "…",
   "author": "nasa",
   "uploadDate": "20261020",
@@ -114,6 +119,40 @@ morning» fits the sentence; turbo in turn misheard «gusts of wind of». Each m
 transcript. Where both models agree they can still both be wrong, so this narrows the listening down, it does not
 replace it. Videos with captions are not cross-checked.
 
+## Check in CI
+
+Every video has a `status`, and speech recognition also gives `confidence` (0-100, `null` when nothing was recognised, and for captions):
+
+| `status` | Meaning |
+|---|---|
+| `ok` | The transcript is ready |
+| `low_confidence` | `confidence` is below 50 or your `minConfidence`: loud noise, a bad line; listen to the recording |
+| `no_speech` | There is sound, but no speech was found: music, wind, knocks |
+| `silent` | There is nothing to hear |
+| `incomplete` | Only the beginning was transcribed: the maximum charge per run was reached |
+| `error` | It could not be processed, see `error` |
+
+A run with any of `minConfidence`, `expectedWords`, `absentWords` or `failOnProblems` also saves a record `REPORT` in its key-value
+store:
+
+```json
+{
+  "passed": false, "files": 3, "ok": 2, "noSpeech": 0, "silent": 0, "lowConfidence": 1, "incomplete": 0, "failedFiles": 0,
+  "minConfidence": 50, "problemCount": 1,
+  "problems": [{ "url": "https://example.com/call.mp3", "status": "low_confidence", "confidence": 41.3, "characters": 512 }]
+}
+```
+
+- When a fifth of a recording or more is sound without clear speech (see `gaps`), it is a problem `unclear_parts` and a warning.
+- A silent recording is not a problem; every other status except `ok` is, and so are wrong words, files that were not reached
+  and a translation or a cross-check that was asked for and not done.
+- `expectedWords`: `["invoice", {"word": "contract", "count": 2, "file": "call-1"}]`; `count` must be exact.
+  `absentWords`: `["refund"]` - a control that nothing is added to the speech.
+- With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
+  before that and are charged as usual.
+- Speech models tend to write "Thank you" or the name of a subtitle maker over music and silence. Such lines are taken out, and
+  the Actor is tested on silence, hum, noise, music and knocks.
+
 ## Pricing
 
 You pay per result. On any paid Apify plan you get the lower price.
@@ -141,6 +180,8 @@ Audio is sent to [Groq](https://groq.com)'s speech-to-text API (Whisper) only wh
 are sent to Groq's language model API only when you ask for a translation. See
 [Groq's privacy policy](https://groq.com/privacy-policy/). Results stay in your own Apify run storage. Transcribe only
 videos you are allowed to use.
+When Groq is at its limit, the same data may go to [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+instead; Cloudflare states that it does not train AI models on it.
 
 ## Guides
 
@@ -168,6 +209,9 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~social-video-transcript/run
 
 ## Limits
 
+- The speech service has an hourly and a daily limit shared by all users. When the chosen Whisper model reaches it, the other
+  large-v3 model goes on (`model` names both). If both are at the limit, you get the part that is ready, with the status
+  `incomplete`, and pay only for its minutes; a video without captions longer than about an hour may need this. Split it or run the rest later.
 - Private videos, videos that need a login and live streams are not supported.
 - Instagram often blocks downloads from servers; such Reels get an `error` and are free.
 - Speaker labels (diarization) are not included.

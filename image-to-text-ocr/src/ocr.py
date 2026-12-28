@@ -16,8 +16,8 @@ from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from . import tables as tb
 from .fields import best_fields, has_sums
 from .codes import CodeCheck
-from .contrast import few, is_text, look, probe, stronger
-from .paper import back, find_paper, flatten, marked_area, mean, sure_words
+from .contrast import few, is_text, look, marked_area, only_there, probe, stronger
+from .paper import back, find_paper, flatten, mean, sure_words
 
 try:
     import pillow_heif
@@ -132,7 +132,7 @@ def rotate_upright(img: Image.Image) -> tuple[Image.Image, int]:
 def rotation_hint(img: Image.Image, result: dict) -> str | None:
     """A warning for a page that was read badly because it lies on its side or upside down."""
     mean = result.get('meanConfidence')
-    if mean is not None and mean >= LOW_CONFIDENCE:
+    if mean is not None and mean >= LOW_CONFIDENCE or result.get('_look'):      # nothing on the page tells its top
         return None
     try:
         osd = pytesseract.image_to_osd(img, output_type=pytesseract.Output.DICT)
@@ -244,11 +244,8 @@ def _from_paper(photo: Image.Image, data: dict, langs: str) -> dict | None:
     return back(best, matrix) if best else None
 
 
-def _one_place(page: Image.Image, langs: str) -> dict | None:
-    """One word or a stamp on a page where Tesseract found nothing: only this place is read, and only sure words are taken."""
-    box = marked_area(page)
-    if box is None:
-        return None
+def _one_place(page: Image.Image, box: tuple[int, int, int, int], langs: str) -> dict | None:
+    """One word or a stamp on an almost empty page: only this place is read, and only sure words are taken."""
     data = _tess_data(page.crop(box), langs, 'single-block')
     data['text'] = [t if float(c) >= 60 else '' for t, c in zip(data['text'], data['conf'])]
     if not sure_words(data):
@@ -261,10 +258,10 @@ def _one_place(page: Image.Image, langs: str) -> dict | None:
 def judge(img: Image.Image, result: dict, least: float = LOW_CONFIDENCE) -> str:
     """How far a page can be trusted: 'ok', 'low_confidence', 'unread' (something is there, but no text came out) or 'blank'.
     For the two in the middle a warning is added."""
-    tables = result.pop('_tables', None)
+    tables, seen = result.pop('_tables', None), result.pop('_look', '')
     sure, text = result.get('meanConfidence'), result['text'].strip()
     if not text:
-        if look(img) == 'blank':
+        if seen == 'blank' or not seen and look(img) == 'blank':
             return 'blank'
         result.setdefault('warnings', []).append('No text was read on this page, but it is not blank: look at it.')
         return 'unread'
@@ -421,16 +418,20 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     if prepared.width != img.width:
         scale = img.width / prepared.width
     data = _tess_data(prepared, langs, psm)
-    if few(_words_text(data)):      # pale print or coloured paper: once more with the marks darkened
+    state, done = '', False     # `done`: an empty sheet or one small mark on it, another reading would find nothing
+    if psm == 'auto' and few(_words_text(data)):
+        state = look(prepared) if not _words_text(data) else ''
+        box = marked_area(prepared) if state != 'blank' else None
+        done = state == 'blank' or box is not None and only_there(prepared, box)
+        if box and not sure_words(data) and (place := _one_place(prepared, box, langs)):
+            data, done = place, True
+    if few(_words_text(data)) and not done:      # pale print or coloured paper: once more with the marks darkened
         strong = stronger(prepared)
         if is_text(_tess_data(probe(strong), langs, psm), _words_text(data)):
             prepared, data = strong, _tess_data(strong, langs, psm)
             scale = img.width / prepared.width
-    if psm == 'auto' and not _words_text(data) and (place := _one_place(prepare(img), langs)):
-        prepared, data = prepare(img), place
-        scale = img.width / prepared.width
     sheet = None
-    photo = psm == 'auto' and (few(_words_text(data)) or (mean(data) or 0) < LOW_CONFIDENCE) and is_photo(prepared)
+    photo = psm == 'auto' and not done and (few(_words_text(data)) or (mean(data) or 0) < LOW_CONFIDENCE) and is_photo(prepared)
     if photo and (sheet := _from_paper(prepare(img), data, langs)):
         prepared, data = prepare(img), sheet
         scale = img.width / prepared.width
@@ -522,6 +523,8 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         'width': img.width,
         'height': img.height,
     }
+    if not result['text']:
+        result['_look'] = 'blank' if state == 'blank' else 'mark' if done else ''
     if table_rows:
         result['tables'] = table_rows
         result['_tables'] = whole

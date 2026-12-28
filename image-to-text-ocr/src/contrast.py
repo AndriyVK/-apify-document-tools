@@ -72,3 +72,47 @@ def look(img: Image.Image) -> str:
         return 'faint'
     # about 400 pixels (of 2 million) is less than one pale line of text and more than forty specks
     return 'faint' if int((marks > max(10, 5 * noise)).sum()) > 400 * max(marks.size / 2_000_000, 0.25) else 'blank'
+
+
+STEP = 16           # pixels in a side of a square of `_dense`
+
+
+def _dense(small: Image.Image, least: float, noises: float) -> np.ndarray:
+    """Squares of the page with marks darker than the paper by `least` and by `noises` times its grain. Specks do not count."""
+    marks = Image.fromarray(np.clip(darker(small) * 4, 0, 255).astype('uint8')).filter(ImageFilter.GaussianBlur(2))
+    m = np.asarray(marks).astype(np.float32) / 4
+    noise = 1.4826 * float(np.median(np.abs(m - np.median(m))))
+    h, w = m.shape[0] // STEP, m.shape[1] // STEP
+    dense = (m[:h * STEP, :w * STEP] > max(least, float(np.median(m)) + noises * noise)).reshape(h, STEP, w, STEP).mean(axis=(1, 3)) > 0.12
+    dy, dx = h // 25 + 1, w // 25 + 1
+    dense[:dy] = dense[h - dy:] = False
+    dense[:, :dx] = dense[:, w - dx:] = False
+    return dense
+
+
+def marked_area(page: Image.Image) -> tuple[int, int, int, int] | None:
+    """The only small place of an almost empty page with something on it: a stamp, one word, a page number. None when there
+    is nothing or the marks lie all over the page."""
+    small = at_most(page.convert('L'), LONG_SIDE)
+    if min(small.size) < 5 * STEP:
+        return None
+    dense = _dense(small, 10, 6)
+    rows, cols = np.flatnonzero(dense.any(axis=1)), np.flatnonzero(dense.any(axis=0))
+    if not len(rows) or (rows[-1] - rows[0] + 1) * (cols[-1] - cols[0] + 1) > 0.3 * dense.size:
+        return None
+    k = page.width / small.width
+    x0, y0 = cols[0] * STEP - 30, rows[0] * STEP - 30
+    x1, y1 = (cols[-1] + 1) * STEP + 30, (rows[-1] + 1) * STEP + 30
+    return max(int(x0 * k), 0), max(int(y0 * k), 0), min(int(x1 * k), page.width), min(int(y1 * k), page.height)
+
+
+def only_there(page: Image.Image, box: tuple[int, int, int, int]) -> bool:
+    """Whether there is nothing outside of `box`, not even the palest line: then there is nothing to read again."""
+    small = at_most(page.convert('L'), LONG_SIDE)
+    dense = _dense(small, 2, 4)
+    k = small.width / page.width / STEP
+    x0, y0, x1, y1 = (v * k for v in box)
+    dense[max(int(y0) - 1, 0):int(y1) + 2, max(int(x0) - 1, 0):int(x1) + 2] = False
+    # paper grain gives single squares here and there, a pale word eight and more in neighbouring rows
+    rows = dense.sum(axis=1)
+    return int(np.convolve(rows, np.ones(3, int)).max()) < 8

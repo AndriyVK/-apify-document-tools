@@ -131,6 +131,34 @@
             "type": "boolean",
             "description": "Include the timestamped segments (start, end, text) in the output, not only the full text.",
             "default": true
+        },
+        "minConfidence": {
+            "title": "Minimum confidence",
+            "type": "integer",
+            "description": "A check for CI and workflows: files with a lower average confidence of recognition (0-100) get the status low_confidence and are listed as problems in the REPORT record. Empty = 50. The text is returned anyway.",
+            "minimum": 1,
+            "maximum": 100
+        },
+        "expectedWords": {
+            "title": "Expected words",
+            "type": "array",
+            "editor": "json",
+            "description": "Words or phrases that must be in every transcript, for example [\"invoice\", {\"word\": \"contract\", \"count\": 2, \"file\": \"call-1\"}]. With count the number must be exact; file is a part of the URL, name or title. A mismatch is listed in the REPORT record."
+        },
+        "absentWords": {
+            "title": "Absent words",
+            "type": "array",
+            "editor": "stringList",
+            "items": {
+                "type": "string"
+            },
+            "description": "Words or phrases that must not be in the transcript: a control that nothing is added to the speech. A find is listed in the REPORT record."
+        },
+        "failOnProblems": {
+            "title": "Fail the run on problems",
+            "type": "boolean",
+            "default": false,
+            "description": "Finish the run as FAILED when the REPORT record has problems (no speech, low confidence, failed or unfinished files, wrong words), so that CI or a workflow stops by itself. All results are saved first and charged as usual."
         }
     },
     "required": [

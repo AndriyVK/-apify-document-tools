@@ -48,6 +48,9 @@ Whisper large-v3 model - 99 languages, automatic language detection, files of an
 | `wordTimestamps` | Every word with its start and end time - for karaoke captions, search and editing (free) |
 | `translateTo` | Translate the transcript and the SRT/VTT subtitles into one of 21 languages (en, uk, ru, de, fr, es, pt, it, pl, nl, tr, cs, ro, sv, ar, hi, id, vi, zh, ja, ko). If the audio is already in that language, nothing is translated or charged (`translation.note` says so) |
 | `summarize` | Summary, key points and action items (decisions, tasks, deadlines) for each file (free) |
+| `minConfidence` | Files with a lower average confidence of recognition (0-100) get the status `low_confidence`; empty = 50 |
+| `expectedWords` / `absentWords` | Words that must, or must not, be in the transcript, see [Check in CI](#check-in-ci) |
+| `failOnProblems` | Finish the run as FAILED when the check finds problems, after all results are saved. Off by default |
 
 ## Output
 
@@ -55,6 +58,8 @@ Whisper large-v3 model - 99 languages, automatic language detection, files of an
 {
   "url": "https://example.com/interview.mp3",
   "fileName": "interview.mp3",
+  "status": "ok",
+  "confidence": 85.1,
   "language": "Ukrainian",
   "durationSeconds": 1834.2,
   "billedMinutes": 31,
@@ -123,6 +128,40 @@ differences with figures in them, the ones that matter most in minutes, intervie
 main transcript. Where both models agree they can still both be wrong, so this narrows the listening down, it does
 not replace it. `billedMinutes` shows the doubled count.
 
+## Check in CI
+
+Every file has a `status`, and speech recognition also gives `confidence` (0-100, `null` when nothing was recognised):
+
+| `status` | Meaning |
+|---|---|
+| `ok` | The transcript is ready |
+| `low_confidence` | `confidence` is below 50 or your `minConfidence`: loud noise, a bad line; listen to the recording |
+| `no_speech` | There is sound, but no speech was found: music, wind, knocks |
+| `silent` | There is nothing to hear |
+| `incomplete` | Only the beginning was transcribed: the maximum charge per run was reached |
+| `error` | It could not be processed, see `error` |
+
+A run with any of `minConfidence`, `expectedWords`, `absentWords` or `failOnProblems` also saves a record `REPORT` in its key-value
+store:
+
+```json
+{
+  "passed": false, "files": 3, "ok": 2, "noSpeech": 0, "silent": 0, "lowConfidence": 1, "incomplete": 0, "failedFiles": 0,
+  "minConfidence": 50, "problemCount": 1,
+  "problems": [{ "url": "https://example.com/call.mp3", "status": "low_confidence", "confidence": 41.3, "characters": 512 }]
+}
+```
+
+- When a fifth of a recording or more is sound without clear speech (see `gaps`), it is a problem `unclear_parts` and a warning.
+- A silent recording is not a problem; every other status except `ok` is, and so are wrong words, files that were not reached
+  and a translation or a cross-check that was asked for and not done.
+- `expectedWords`: `["invoice", {"word": "contract", "count": 2, "file": "call-1"}]`; `count` must be exact.
+  `absentWords`: `["refund"]` - a control that nothing is added to the speech.
+- With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
+  before that and are charged as usual.
+- Speech models tend to write "Thank you" or the name of a subtitle maker over music and silence. Such lines are taken out, and
+  the Actor is tested on silence, hum, noise, music and knocks.
+
 ## Pricing
 
 | Event | Price | What counts |
@@ -137,6 +176,8 @@ fit under your maximum charge per run and marks the item with a warning.
 The speech track is sent to [Groq](https://groq.com)'s speech-to-text API, which runs the Whisper model; with
 `translateTo` or `summarize` the transcript text also goes to a language model on Groq; see
 [Groq's privacy policy](https://groq.com/privacy-policy/). This Actor keeps files only in your own Apify run storage.
+When Groq is at its limit, the same data may go to [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+instead; Cloudflare states that it does not train AI models on it.
 
 ## Guides
 
@@ -169,6 +210,9 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~audio-transcriber/run-sync-
 
 ## Limits
 
+- The speech service has an hourly and a daily limit shared by all users. When the chosen Whisper model reaches it, the other
+  large-v3 model goes on (`model` names both). If both are at the limit, you get the part that is ready, with the status
+  `incomplete`, and pay only for its minutes; a recording longer than about an hour may need this. Split it or run the rest later.
 - YouTube and other streaming pages are not supported - provide a direct link to the media file.
 - Maximum download size is 200 MB per file.
 - Speaker labels (diarization) are not included.
