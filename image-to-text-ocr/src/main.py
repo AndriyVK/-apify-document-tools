@@ -12,7 +12,9 @@ from apify import Actor
 
 from .barcodes import read_codes
 from .download import DownloadError, download
-from .ocr import OcrError, detect_kind, iter_pages, ocr, read_document, rotate_upright, rotation_hint, text_length
+from .ocr import (OcrError, count_pages, detect_kind, iter_pages, judge, ocr, read_document, rotate_upright, rotation_hint,
+                  text_length)
+from .report import Report, ReportError
 from .searchable import SearchablePdf
 
 EVENT_IMAGE = 'image'
@@ -42,6 +44,11 @@ async def main() -> None:
         if not urls:
             await Actor.fail(status_message='Input "sources" is empty: add at least one image or PDF URL.')
             return
+        try:
+            report = Report(inp)
+        except ReportError as e:
+            await Actor.fail(status_message=f'Input {e}.')
+            return
         langs = [str(x).strip() for x in (inp.get('languages') or ['eng']) if str(x).strip()]
         unknown = [x for x in langs if x not in LANGS]
         if unknown or not langs:
@@ -70,9 +77,12 @@ async def main() -> None:
                     left = charging.calculate_max_event_charge_count_within_limit(EVENT_IMAGE)
                     if left == 0:
                         Actor.log.warning('Maximum charge per run reached, remaining files were skipped.')
+                        for rest in urls[idx - 1:]:
+                            report.skipped(rest, 'maximum charge per run reached')
                         break
                     src = os.path.join(tmp, f'in-{idx:04d}')
                     pdf = key = pdf_url = None
+                    read = 0
                     try:
                         name, _ = await download(client, url, src)
                         kind = await asyncio.to_thread(detect_kind, src)
@@ -95,6 +105,7 @@ async def main() -> None:
                                                           code_alphabet=alphabet, layer=make_pdf)
                             if not auto_rotate and (hint := await asyncio.to_thread(rotation_hint, img, res)):
                                 res.setdefault('warnings', []).append(hint)
+                            status = await asyncio.to_thread(judge, img, res, report.limit)
                             codes = await asyncio.to_thread(read_codes, img) if with_codes or with_fields else []
                             if with_codes:
                                 res['codes'] = codes
@@ -111,7 +122,7 @@ async def main() -> None:
                                 await asyncio.to_thread(pdf.add, page, img, rotated, res.pop('_layer'), own)
                                 res['pdfUrl'] = pdf_url
                             item = {'url': url, 'fileName': name or None, 'kind': kind, 'page': page,
-                                    'totalPages': total, 'languages': langs, **res}
+                                    'totalPages': total, 'languages': langs, 'status': status, **res}
                             if auto_rotate:
                                 item['rotated'] = rotated
                             if not with_lines:
@@ -120,11 +131,25 @@ async def main() -> None:
                             # One event per OCR'd image or page, after the result is saved
                             await Actor.charge(EVENT_IMAGE)
                             done += 1
+                            read += 1
+                            report.page(url, page, status, res['meanConfidence'], res['text'])
                         await _save(store, key, pdf)
+                        if left is not None and read >= left:
+                            wanted = await asyncio.to_thread(count_pages, src, kind, pages)
+                            if wanted > read:
+                                report.skipped(url, f'maximum charge per run reached: {read} of {wanted} pages were read')
+                        report.end_of_file(url, name or '')
                     except (DownloadError, OcrError, httpx.HTTPError) as e:
                         await _save(store, key, pdf)      # the pages that were read before the error
                         failed += 1
-                        await Actor.push_data({'url': url, 'error': str(e) or type(e).__name__})
+                        report.error(url, str(e) or type(e).__name__)
+                        await Actor.push_data({'url': url, 'status': 'error', 'error': str(e) or type(e).__name__})
                         continue
                     ok += 1
-        await Actor.set_status_message(f'OCR done: {done} image(s)/page(s) from {ok} file(s), failed {failed}.')
+        result = report.result()
+        await Actor.set_value('REPORT', result)
+        message = f'OCR done: {done} image(s)/page(s) from {ok} file(s){report.summary()}, failed {failed}.'
+        if report.fail and not result['passed']:        # everything is saved: only the state of the run tells CI to stop
+            await Actor.fail(status_message=f'Check not passed, {result["problemCount"]} problem(s), see REPORT. {message}')
+            return
+        await Actor.set_status_message(message)

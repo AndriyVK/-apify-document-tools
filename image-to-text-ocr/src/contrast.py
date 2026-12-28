@@ -46,3 +46,29 @@ def is_text(data: dict, had: str = '') -> bool:
     words = [float(c) for t, c in zip(data['text'], data['conf']) if re.search(r'[^\W\d_]{3,}', t or '')]
     good = sum(c >= 70 for c in words)
     return good >= 3 and good > 2 * len(re.findall(r'[^\W\d_]{3,}', had)) and sum(words) / len(words) >= 50
+
+
+def look(img: Image.Image) -> str:
+    """'blank', 'faint' or 'ink'. A scanned sheet is blank when it has no text or pictures: specks, paper shade and dark
+    edges of the scanner do not count. Pale marks (a worn-out ribbon, a weak copy) are 'faint': they are worth reading."""
+    grey = img.convert('L')
+    small = at_most(grey.resize((max(1, img.width // 2), max(1, img.height // 2)), Image.BILINEAR), LONG_SIDE // 2)
+    clean = small.filter(ImageFilter.MedianFilter(5))       # without specks
+    a = np.asarray(clean).astype(np.int16)
+    dy, dx = a.shape[0] // 25, a.shape[1] // 25
+    inner = a[dy:a.shape[0] - dy, dx:a.shape[1] - dx]
+    if inner.size == 0:
+        return 'blank'
+    spots = darker(clean)[dy:a.shape[0] - dy, dx:a.shape[1] - dx]
+    marks = darker(small)[dy:a.shape[0] - dy, dx:a.shape[1] - dx]
+    noise = 1.4826 * float(np.median(np.abs(marks - np.median(marks))))
+    # compared with the paper around it: the shade of a photo or of a book fold is not ink; grain this strong is no paper
+    if np.median(inner) <= 120 or noise > 5 or int((spots > 40).sum()) >= 30:
+        return 'ink'
+    # pale lines out of focus: weak marks, but wide ones, that stay when the grain is smoothed away
+    soft, wide = (np.asarray(small.filter(ImageFilter.GaussianBlur(r))).astype(np.int16) for r in (3, 25))
+    dy, dx = a.shape[0] // 16, a.shape[1] // 16
+    if float(((wide - soft)[dy:a.shape[0] - dy, dx:a.shape[1] - dx] >= 4).mean()) > 0.015:
+        return 'faint'
+    # about 400 pixels (of 2 million) is less than one pale line of text and more than forty specks
+    return 'faint' if int((marks > max(10, 5 * noise)).sum()) > 400 * max(marks.size / 2_000_000, 0.25) else 'blank'

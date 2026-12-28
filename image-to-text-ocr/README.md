@@ -67,6 +67,9 @@ confidence and position of every line and word.
 | `detectCodes` | Read QR codes and barcodes: `codes` with type, text and position |
 | `searchablePdf` | Also save every source file as a searchable PDF, link in `pdfUrl` |
 | `replaceTextLayer` | For `searchablePdf`: replace the invisible text that a scan already has (old archives often have a bad one) with the new text |
+| `minConfidence` | Pages with a lower confidence (0-100) get the status `low_confidence`; empty = 60 |
+| `expectedWords` / `absentWords` | Words that must, or must not, be in the result, see [Check in CI](#check-in-ci) |
+| `failOnProblems` | Finish the run as FAILED when the check finds problems, after all results are saved. Off by default |
 | `includeLines` / `includeWords` | Return lines / words with confidence and bounding box |
 
 ## Output
@@ -83,11 +86,28 @@ One item per image or PDF page:
   "languages": ["eng", "ukr"],
   "text": "Quarterly Supply Report\n\nThe warehouse in Lviv received 1,240 pallets...",
   "meanConfidence": 95.0,
+  "status": "ok",
   "lines": [{ "text": "Quarterly Supply Report", "confidence": 96.3, "bbox": [63, 59, 766, 55] }],
   "width": 2480,
   "height": 3508
 }
 ```
+
+`status` tells pages without text apart, so a check in CI or in a workflow needs one field:
+
+| `status` | Meaning |
+|---|---|
+| `ok` | Text was read |
+| `low_confidence` | `meanConfidence` is below 60 or your `minConfidence`: check the text by eye (also in `warnings`) |
+| `unread` | The page is not blank, but no text came out: a picture, a very dark or blurred photo (also in `warnings`) |
+| `blank` | An empty sheet |
+| `error` | The file could not be downloaded or opened, see `error`; not charged |
+
+The status message of the run counts them: "OCR done: 8 image(s)/page(s) from 8 file(s), 1 without text but not blank,
+3 with low confidence, 1 blank, failed 0."
+
+A photo of a receipt or a page on a table that reads badly is read again: the sheet of paper is found, cut out and
+straightened. Places of words (`bbox`) are always those of the original photo.
 
 When a page has a table, the item also has `tables` (each table as rows of cells, header first) and `markdown` (the
 page text with the table as a Markdown table); in `text` the table comes one row per line, cells separated by a tab.
@@ -102,6 +122,26 @@ with the run: download it before the run storage expires (7 days on the free Api
 
 `bbox` is `[x, y, width, height]` in pixels. A file that cannot be downloaded or opened gets an `error` field instead
 and is **not charged**.
+
+## Check in CI
+
+Every run saves a record `REPORT` in its key-value store, so a script does not have to look through the pages:
+
+```json
+{
+  "passed": false, "pages": 6, "ok": 5, "blank": 0, "lowConfidence": 0, "unread": 1, "failedFiles": 0,
+  "minConfidence": 80, "problemCount": 1,
+  "problems": [{ "url": "https://example.com/scan.pdf", "page": 4, "status": "unread", "confidence": null, "characters": 0 }]
+}
+```
+
+- Problems are unread pages, pages with low confidence, files with an error, parts that were not processed (a limit of
+  charge or of pages) and wrong words. A blank sheet is not a problem.
+- `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
+  exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
+- `absentWords`: `["Refund"]` - a control that nothing is read where it is not written.
+- With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
+  before that and are charged as usual.
 
 ## Receipt and invoice fields
 

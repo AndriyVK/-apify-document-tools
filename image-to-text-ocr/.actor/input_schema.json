@@ -170,8 +170,16 @@
             "title": "Date order for fields",
             "type": "string",
             "description": "How to read dates like 03/04/2026 in receipts and invoices.",
-            "enum": ["auto", "dmy", "mdy"],
-            "enumTitles": ["Auto", "Day first (3 April)", "Month first (March 4)"],
+            "enum": [
+                "auto",
+                "dmy",
+                "mdy"
+            ],
+            "enumTitles": [
+                "Auto",
+                "Day first (3 April)",
+                "Month first (March 4)"
+            ],
             "default": "auto"
         },
         "detectCodes": {
@@ -203,6 +211,34 @@
             "type": "boolean",
             "description": "Also return every word with confidence and bounding box.",
             "default": false
+        },
+        "minConfidence": {
+            "title": "Minimum confidence",
+            "type": "integer",
+            "description": "A check for CI and workflows: pages with a lower confidence (0-100) get the status low_confidence and are listed as problems in the REPORT record. Empty = 60. The text is returned anyway.",
+            "minimum": 1,
+            "maximum": 100
+        },
+        "expectedWords": {
+            "title": "Expected words",
+            "type": "array",
+            "editor": "json",
+            "description": "Words or phrases that must be in every file, for example [\"Total\", {\"word\": \"Invoice\", \"count\": 2, \"page\": 1, \"file\": \"scan.pdf\"}]. With count the number must be exact; page and file are optional. A mismatch is listed in the REPORT record."
+        },
+        "absentWords": {
+            "title": "Absent words",
+            "type": "array",
+            "editor": "stringList",
+            "items": {
+                "type": "string"
+            },
+            "description": "Words or phrases that must not be in the result: a control that nothing is read where it is not written. A find is listed in the REPORT record."
+        },
+        "failOnProblems": {
+            "title": "Fail the run on problems",
+            "type": "boolean",
+            "default": false,
+            "description": "Finish the run as FAILED when the REPORT record has problems (unread or low-confidence pages, failed files, wrong words), so that CI or a workflow stops by itself. All results are saved first and charged as usual."
         }
     },
     "required": [

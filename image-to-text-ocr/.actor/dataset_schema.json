@@ -42,7 +42,11 @@
                     "number",
                     "null"
                 ],
-                "description": "Average word confidence 0-100"
+                "description": "Average word confidence 0-100, null when no words were read"
+            },
+            "status": {
+                "type": "string",
+                "description": "ok, low_confidence (below minConfidence, 60 by default), unread (not blank, but no text came out), blank or error (see error)"
             },
             "lines": {
                 "type": "array",
@@ -107,6 +111,7 @@
                     "url",
                     "page",
                     "meanConfidence",
+                    "status",
                     "text",
                     "error"
                 ]
@@ -125,6 +130,9 @@
                     "meanConfidence": {
                         "label": "Confidence",
                         "format": "number"
+                    },
+                    "status": {
+                        "label": "Status"
                     },
                     "text": {
                         "label": "Text",

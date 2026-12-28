@@ -124,3 +124,16 @@ def test_dot_lost_in_the_second_reading():
     table = [['Код'], ['ІВ.317.30'], ['ШК.144.22']]
     fix_code_columns(table, lambda cells, latin: ['ІВ.31730', 'ШК.144.22'], alphabet='cyrillic')
     assert [r[0] for r in table[1:]] == ['ІВ.317.30', 'ШК.144.22']
+
+
+def test_a_letter_read_twice_in_a_column():
+    from src.codes import CodeCheck, _odd_ones
+    codes = [f'KX{i:03d}' for i in range(1, 21)]
+    codes[1], codes[7] = 'KxX002', 'K008'
+    table = [['Item code', 'Quantity']] + [[c, '5'] for c in codes]
+    assert _odd_ones(table) == [(2, 0), (8, 0)]
+    check = CodeCheck()
+    check.add(table, [], set())
+    assert 'KXX002' in ' '.join(check.warnings()) and 'K008' in ' '.join(check.warnings())
+    mixed = [['Code']] + [[c] for c in ['AB101', 'ABC102', 'AB103', 'ABC104', 'AB105', 'ABC106', 'AB107']]
+    assert _odd_ones(mixed) == [] and _odd_ones([]) == [] and _odd_ones([['A']]) == []

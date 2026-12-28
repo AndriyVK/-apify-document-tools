@@ -8,6 +8,12 @@
             "title": "OCR results",
             "description": "Dataset items: url, page, text, meanConfidence, lines, words or error.",
             "template": "{{links.apiDefaultDatasetUrl}}/items"
+        },
+        "report": {
+            "type": "string",
+            "title": "Check of the run",
+            "description": "Record REPORT: passed, pages by status, problems.",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT"
         }
     }
 }

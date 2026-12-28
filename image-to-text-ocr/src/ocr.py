@@ -16,7 +16,8 @@ from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from . import tables as tb
 from .fields import best_fields, has_sums
 from .codes import CodeCheck
-from .contrast import few, is_text, probe, stronger
+from .contrast import few, is_text, look, probe, stronger
+from .paper import back, find_paper, flatten, marked_area, mean, sure_words
 
 try:
     import pillow_heif
@@ -95,6 +96,18 @@ def iter_pages(path: str, kind: str, pages: str, limit: int | None) -> Iterator[
             yield i + 1, total, ImageOps.exif_transpose(im.copy())
 
 
+def count_pages(path: str, kind: str, pages: str) -> int:
+    """How many pages the user asked for."""
+    if kind == 'pdf':
+        pdf = pdfium.PdfDocument(path)
+        try:
+            return len(parse_pages(pages, len(pdf)))
+        finally:
+            pdf.close()
+    with Image.open(path) as im:
+        return len(parse_pages(pages, getattr(im, 'n_frames', 1)))
+
+
 def prepare(img: Image.Image) -> Image.Image:
     if img.mode in ('RGBA', 'LA', 'P'):
         bg = Image.new('RGB', img.size, 'white')
@@ -150,15 +163,18 @@ def is_photo(img: Image.Image) -> bool:
 def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[dict], order: str = 'auto',
                   started: float | None = None) -> tuple[dict | None, list[str]]:
     """Fields of a receipt or an invoice. While its total is not confirmed the page is read again: as a single block,
-    because the automatic layout loses the column of prices of narrow receipts, and with even light, larger.
+    because the automatic layout loses the column of prices of narrow receipts, and with even light: the sheet of paper cut
+    out of the photo, then the whole page, larger.
     `started`: when the work on the page began; the last reading is not worth it on a page that has taken long."""
     started = started or time.monotonic()
 
-    def read(view, scale):
+    def read(view, scale, matrix=None):
         try:
             data = _tess_data(view, langs, 'single-block')
         except OcrError:
             return []           # the first reading is enough: the page must not be lost for its fields
+        if matrix is not None:
+            data = back(data, matrix)
         return [{'text': t, 'confidence': float(c), 'bbox': [round(v * scale) for v in box]}
                 for t, c, *box in zip(data['text'], data['conf'], data['left'], data['top'], data['width'], data['height'])
                 if t.strip() and float(c) >= 0]
@@ -173,6 +189,9 @@ def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[d
             return              # well read and without sums: a page of a book, a letter, not a receipt
         # a large even scan gains nothing from even light
         if time.monotonic() - started < LONG_PAGE and (max(img.size) <= 1600 or is_photo(img)):
+            if (corners := find_paper(prepared)) is not None:       # first only the paper, straightened
+                sheet, matrix = flatten(prepared, corners)
+                yield read(even_light(sheet), img.width / prepared.width, matrix)
             view, scale = even_light(prepared), img.width / prepared.width
             if max(view.size) <= 2600:
                 view, scale = view.resize((view.width * 2, view.height * 2), Image.LANCZOS), scale / 2
@@ -208,6 +227,56 @@ def _page_lang_order(text: str, langs: str) -> str | None:
     if want is None or want == first:
         return None
     return '+'.join([want] + [x for x in parts if x != want])
+
+
+def _from_paper(photo: Image.Image, data: dict, langs: str) -> dict | None:
+    """A badly read photo once more: only the sheet of paper, straightened, with even light; as it is and without its grain.
+    None when that gives no more words Tesseract is sure of."""
+    corners = find_paper(photo)
+    if corners is None:
+        return None
+    sheet, matrix = flatten(photo, corners)
+    best, most = None, max(sure_words(data) * 1.3, 3)
+    for view in (sheet, sheet.filter(ImageFilter.GaussianBlur(sheet.width / 600))):
+        found = _tess_data(even_light(view), langs, 'single-block')
+        if sure_words(found) > most:
+            best, most = found, sure_words(found)
+    return back(best, matrix) if best else None
+
+
+def _one_place(page: Image.Image, langs: str) -> dict | None:
+    """One word or a stamp on a page where Tesseract found nothing: only this place is read, and only sure words are taken."""
+    box = marked_area(page)
+    if box is None:
+        return None
+    data = _tess_data(page.crop(box), langs, 'single-block')
+    data['text'] = [t if float(c) >= 60 else '' for t, c in zip(data['text'], data['conf'])]
+    if not sure_words(data):
+        return None
+    data['left'] = [v + box[0] for v in data['left']]
+    data['top'] = [v + box[1] for v in data['top']]
+    return data
+
+
+def judge(img: Image.Image, result: dict, least: float = LOW_CONFIDENCE) -> str:
+    """How far a page can be trusted: 'ok', 'low_confidence', 'unread' (something is there, but no text came out) or 'blank'.
+    For the two in the middle a warning is added."""
+    tables = result.pop('_tables', None)
+    sure, text = result.get('meanConfidence'), result['text'].strip()
+    if not text:
+        if look(img) == 'blank':
+            return 'blank'
+        result.setdefault('warnings', []).append('No text was read on this page, but it is not blank: look at it.')
+        return 'unread'
+    if sure is None or sure < least:
+        how = f'({sure:g} of 100)' if sure is not None else '(not known)'
+        result.setdefault('warnings', []).append(f'The text was read with low confidence {how}: check it by eye.')
+        return 'low_confidence'
+    if tables is not None and tables < min(least, LOW_CONFIDENCE):     # good tables have 70 and more, pages on their side 40
+        result.setdefault('warnings', []).append(
+            f'The tables were read with low confidence ({tables:.1f} of 100): check them by eye.')
+        return 'low_confidence'
+    return 'ok'
 
 
 def _words_text(data: dict) -> str:
@@ -357,7 +426,18 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         if is_text(_tess_data(probe(strong), langs, psm), _words_text(data)):
             prepared, data = strong, _tess_data(strong, langs, psm)
             scale = img.width / prepared.width
-    reordered = _page_lang_order(_words_text(data), langs)
+    if psm == 'auto' and not _words_text(data) and (place := _one_place(prepare(img), langs)):
+        prepared, data = prepare(img), place
+        scale = img.width / prepared.width
+    sheet = None
+    photo = psm == 'auto' and (few(_words_text(data)) or (mean(data) or 0) < LOW_CONFIDENCE) and is_photo(prepared)
+    if photo and (sheet := _from_paper(prepare(img), data, langs)):
+        prepared, data = prepare(img), sheet
+        scale = img.width / prepared.width
+        find_tables = False
+    elif photo and (mean(data) or 0) < 40 and not any(float(c) >= LOW_CONFIDENCE for c in data['conf']):
+        data['text'] = [''] * len(data['text'])     # the grain of a table, leaves, cloth: signs, but no text
+    reordered = _page_lang_order(_words_text(data), langs) if not sheet else None
     if reordered:   # one more pass with the page's own language first
         data = _tess_data(prepared, reordered, psm)
         langs = reordered
@@ -424,6 +504,7 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
             last_par = key[:2]
         segs[line['seg']][-1].append(text)
     all_confs = [c for line in lines.values() for c in line['confs']]
+    whole = mean(data)      # with the words inside tables: a page of tables only has no other confidence
     text_parts, md_parts = [], []
     for k, paras in enumerate(segs):
         chunk = '\n\n'.join('\n'.join(p) for p in paras if p)
@@ -435,13 +516,15 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
             md_parts.append(tb.table_to_markdown(table_rows[k]))
     result = {
         'text': '\n\n'.join(text_parts),
-        'meanConfidence': round(sum(all_confs) / len(all_confs), 1) if all_confs else None,
+        'meanConfidence': round(sum(all_confs) / len(all_confs), 1) if all_confs else
+        round(whole, 1) if table_rows and whole is not None else None,
         'lines': out_lines,
         'width': img.width,
         'height': img.height,
     }
     if table_rows:
         result['tables'] = table_rows
+        result['_tables'] = whole
         result['markdown'] = '\n\n'.join(md_parts)
     if notes := check.warnings():
         result['warnings'] = notes
