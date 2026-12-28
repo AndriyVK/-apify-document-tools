@@ -13,7 +13,7 @@ from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
 from . import tables as tb
 from .codes import CodeCheck
-from .contrast import few, is_text, stronger
+from .contrast import few, is_text, probe, stronger
 
 try:
     import pillow_heif
@@ -170,10 +170,10 @@ def _find_tables(prepared: Image.Image, data: dict, langs: str):
             grids = tb._find_grids(straight)
             if grids:
                 return straight, grids, tb._to_straight(data, prepared, straight)
-        if tb._find_borderless(data):
+        if tb._find_borderless(data) or tb._may_be_sparse(data):
             straight = tb._deskew(prepared)
             moved = tb._to_straight(data, prepared, straight)   # words as Tesseract split them on the page as scanned
-            grids = tb._find_borderless(moved)
+            grids = tb._find_loose(moved, straight)
             if grids:
                 return straight, grids, moved
     except Exception:  # noqa: BLE001 - tables are an extra: on any failure the page keeps its plain text
@@ -284,9 +284,8 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     data = _tess_data(prepared, langs, psm)
     if few(_words_text(data)):      # pale print or coloured paper: once more with the marks darkened
         strong = stronger(prepared)
-        again = _tess_data(strong, langs, psm)
-        if is_text(again, _words_text(data)):
-            prepared, data = strong, again
+        if is_text(_tess_data(probe(strong), langs, psm), _words_text(data)):
+            prepared, data = strong, _tess_data(strong, langs, psm)
             scale = img.width / prepared.width
     reordered = _page_lang_order(_words_text(data), langs)
     if reordered:   # one more pass with the page's own language first
@@ -302,7 +301,7 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
                 crops = [[straight.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
                          for r0, r1 in zip(rows, rows[1:])]
                 t = tb._fix_columns(tb._read_table(crops, langs, check))
-                if any(any(c for c in r) for r in t):
+                if tb._is_table(t):
                     table_rows.append(t)
                     boxes.append((cols[0], rows[0], cols[-1], rows[-1]))
                     kept.append((rows, cols))

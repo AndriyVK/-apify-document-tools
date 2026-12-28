@@ -79,7 +79,7 @@ One dataset item per document:
 ```
 
 For PDFs, every chunk has the pages where it begins and ends (`page`, `pageEnd`), so an answer can point to its source.
-`pages` shows how each page was read; a page with a picture but almost no text is named in `warnings`.
+`pages` shows how each page was read (`source`: `text`, `ocr` or `blank` for an empty sheet); a page with a picture but almost no text is named in `warnings`.
 
 A document that cannot be downloaded or read gets an `error` field instead and is **not charged**.
 Markdown longer than 4 million characters is stored in full in the run's key-value store (`markdownKey`).

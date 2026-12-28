@@ -62,7 +62,7 @@ def test_pale_text_is_not_a_blank_sheet():
 def test_pale_page_is_read_with_more_contrast_or_named(tmp_path, monkeypatch):
     f = tmp_path / 'pale.pdf'
     _pale().save(f, 'PDF', resolution=300)
-    def once(img, langs, check=None, data=None):
+    def once(img, langs, check=None):
         return 'Текст, який ледве видно на копії' if np.asarray(img.convert('L')).min() < 100 else ''
     monkeypatch.setattr(conv, '_ocr_once', once)
     for conf, expected in ((90, (0, 1, 0)), (20, (1, 0, 1))):       # text; paper grain read as letters
@@ -97,7 +97,7 @@ def test_report_and_chunk_pages(tmp_path, monkeypatch):
     f = tmp_path / 'mixed.pdf'
     _pdf(f)
     r = conv.convert(str(f), '.pdf')
-    assert [(p['page'], p['source']) for p in r.pages] == [(1, 'text'), (2, 'text'), (3, 'ocr'), (4, 'text')]
+    assert [(p['page'], p['source']) for p in r.pages] == [(1, 'text'), (2, 'text'), (3, 'ocr'), (4, 'blank')]
     assert len(calls) == 1 and (r.page_count, r.ocr_pages) == (3, 1)     # the blank sheet is not an OCR page
     assert r.pages[3]['characters'] == 0 and all(set(p) == {'page', 'source', 'characters'} for p in r.pages)
     assert any(w.startswith('page(s) 3 have pictures') for w in r.warnings)

@@ -31,6 +31,11 @@ def stronger(img: Image.Image) -> Image.Image:
     return Image.fromarray((255 - np.clip(marks * (220 / top), 0, 255)).astype('uint8'))
 
 
+def probe(strong: Image.Image) -> Image.Image:
+    """A smaller copy, enough to see whether there is text: on paper grain Tesseract is several times faster with it."""
+    return at_most(strong, LONG_SIDE * 2 // 3)
+
+
 def few(text: str) -> bool:
     return len(re.findall(r'[^\W_]', text)) < FEW_CHARS
 

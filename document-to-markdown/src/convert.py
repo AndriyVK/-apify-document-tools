@@ -23,7 +23,7 @@ from PIL import Image, ImageFilter, ImageOps
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
-from .contrast import few, is_text, stronger
+from .contrast import few, is_text, probe, stronger
 from .pages import look, nearly_empty, page_starts
 from .ruled import is_chart, plain_tables, ruled_tables
 
@@ -229,7 +229,9 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
                 if parts and texts and text_md and _continues(parts[-1], text_md.strip()):
                     text_md = f'{parts.pop()} {text_md.strip()}'     # a sentence that goes on on the next page
             page_texts.append((n, own))
-            res.pages.append({'page': n, 'source': 'ocr' if need_ocr else 'text', 'characters': len(own.strip()),
+            blank = state == 'blank' or not need_ocr and not own.strip() and not page.chars and not page.images
+            source = 'ocr' if need_ocr else 'blank' if blank else 'text'
+            res.pages.append({'page': n, 'source': source, 'characters': len(own.strip()),
                               'content': need_ocr or img is None and _has_pictures(page)})
             texts = not need_ocr
             parts.append(text_md.strip())
@@ -521,14 +523,12 @@ def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None, fai
     text = '' if faint else _ocr_once(img, langs, check)
     if few(text):       # pale print or coloured paper: once more with the marks darkened
         strong = stronger(ImageOps.exif_transpose(img))
-        data = _tesseract_data(strong, langs)
-        if is_text(data, text):
-            return _ocr_once(strong, langs, check, data)
+        if is_text(_tesseract_data(probe(strong), langs), text):
+            return _ocr_once(strong, langs, check)
     return text
 
 
-def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None, data: dict | None = None) -> str:
-    """`data`: words of this very image, when they are known already."""
+def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None) -> str:
     img = ImageOps.exif_transpose(img).convert('L')
     grids = []
     try:
@@ -539,12 +539,12 @@ def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None, data
         grids = []
     if grids:
         return _ocr_with_grids(straight, grids, langs, check=check)
-    data = data or _tesseract_data(img, langs)
+    data = _tesseract_data(img, langs)
     try:
-        if _find_borderless(data):   # columns of words without rules: read again on the straightened page
+        if _find_borderless(data) or _may_be_sparse(data):   # columns of words without rules: read again on the straightened page
             straight = _deskew(img)
             moved = _to_straight(data, img, straight)   # words as Tesseract split them on the page as scanned
-            grids = _find_borderless(moved)
+            grids = _find_loose(moved, straight)
     except Exception:  # noqa: BLE001
         grids = []
     if grids:
@@ -794,36 +794,180 @@ def _to_straight(data: dict, img: Image.Image, straight: Image.Image) -> dict:
     return out
 
 
+def _find_loose(d: dict, img: Image.Image | None = None) -> list[tuple[list[int], list[int]]]:
+    """Tables without rules: those with full rows and those that only the heading shows ("Name | Fact | Lack | Note"
+    over rows with one or two cells filled). `img`: the straightened page, to find columns that Tesseract left out."""
+    full, out = _find_borderless(d), []
+    for rows, cols in _find_sparse(d):
+        same = [g for g in full if g[0][0] < rows[-1] and g[0][-1] > rows[0]]
+        if any(len(g[0]) >= len(rows) for g in same):
+            continue
+        full = [g for g in full if g not in same]
+        out.append(_widen(img, rows, cols) if img is not None else (rows, cols))
+    return sorted(full + out, key=lambda g: g[0][0])
+
+
+def _word_rows(words, tolerance: float):
+    """Lines of words as (top, bottom, parts far from each other) and the usual height of a word. A column of row
+    numbers is often read as one line turned on its side: such tall boxes are left out."""
+    height = statistics.median(w[3] - w[1] for w in words)
+    lines = []
+    for w in sorted((w for w in words if w[3] - w[1] < 2 * height), key=lambda w: (w[1] + w[3]) / 2):
+        yc = (w[1] + w[3]) / 2
+        if lines and yc - lines[-1][0] < tolerance * height:
+            lines[-1][1].append(w)
+        else:
+            lines.append((yc, [w]))
+    rows = []
+    for _, ws in lines:
+        parts = []
+        for a, _, b, _ in sorted(ws):
+            if parts and a - parts[-1][1] <= 1.8 * height:
+                parts[-1][1] = max(parts[-1][1], b)
+            else:
+                parts.append([a, b])
+        usual = [w for w in ws if w[3] - w[1] < 1.45 * height] or ws        # two row numbers in one box are taller
+        rows.append((min(w[1] for w in usual), max(w[3] for w in usual), parts))
+    return rows, height
+
+
+def _may_be_sparse(d: dict) -> bool:
+    """A quick look at the page before it is straightened: is there a line of four parts and enough rows under it?"""
+    words = [(d['left'][i], d['top'][i], d['left'][i] + d['width'][i], d['top'][i] + d['height'][i])
+             for i, t in enumerate(d['text']) if d['level'][i] == 5 and re.search(r'\w', t or '') and d['height'][i] > 5]
+    if len(words) < 8:
+        return False
+    rows, _ = _word_rows(words, 1.2)
+    return any(len(parts) >= 4 for _, _, parts in rows[:-4])
+
+
+def _even_steps(rows) -> list[int] | None:
+    """Tops of table rows. They go at an even step, unlike lines of an advertisement; where Tesseract skipped a whole
+    row, the step is double and the row is put back. None when the lines are uneven."""
+    tops = [r[0] for r in rows]
+    steps = [b - a for a, b in zip(tops, tops[1:])]
+    step = statistics.median_low(steps)
+    out, lost = [tops[0]], 0
+    for top in tops[1:]:
+        gap = top - out[-1]
+        times = round(gap / step) if step else 0
+        if not 1 <= times <= 3 or abs(gap - times * step) > 0.3 * step:
+            return None
+        lost += times - 1
+        base = out[-1]
+        out += [round(base + gap * k / times) for k in range(1, times + 1)]
+    return out if lost <= 0.35 * len(out) else None
+
+
+def _find_sparse(d: dict) -> list[tuple[list[int], list[int]]]:
+    """A line of four or more words or phrases far from each other is a table heading when the lines under it stay each
+    within the columns it sets; a line of plain text would cross them."""
+    words = [(d['left'][i], d['top'][i], d['left'][i] + d['width'][i], d['top'][i] + d['height'][i])
+             for i, t in enumerate(d['text']) if d['level'][i] == 5 and re.search(r'\w', t or '') and d['height'][i] > 5]
+    if len(words) < 8:
+        return []
+    rows, height = _word_rows(words, 0.6)
+    grids, i = [], 0
+    while i < len(rows):
+        cols, last, filled = [list(p) for p in rows[i][2]], i, 0
+        used = [0] * len(cols)
+        if len(cols) >= 4:
+            for j in range(i + 1, len(rows)):
+                if rows[j][0] - rows[last][1] > 8 * height:
+                    break
+                parts = [p for p in rows[j][2] if p[1] > cols[0][0] - height]      # a row number to the left: see _widen
+                at = [[k for k, c in enumerate(cols) if a < c[1] + 0.5 * height and b > c[0] - 0.5 * height]
+                      for a, b in parts]
+                if not at or any(len(k) != 1 for k in at) or len({k[0] for k in at}) < len(at):
+                    break
+                for (a, b), (k,) in zip(parts, at):
+                    cols[k] = [min(cols[k][0], a), max(cols[k][1], b)]
+                if any(b[0] - a[1] < 0.5 * height for a, b in zip(cols, cols[1:])):
+                    break
+                for k in at:
+                    used[k[0]] += 1
+                last, filled = j, filled + (len(at) > 1)
+        lines = _even_steps(rows[i:last + 1]) if last - i >= 3 and filled and max(used) >= 0.7 * (last - i) else None
+        if lines and len(lines) > 5:
+            pad = int(0.3 * height)
+            xs = [cols[0][0] - pad] + [(a[1] + b[0]) // 2 for a, b in zip(cols, cols[1:])] + [cols[-1][1] + pad]
+            ys = [lines[0] - pad] + [int((a + b + height) / 2) for a, b in zip(lines, lines[1:])]
+            ys, xs = _apart(ys + [int(lines[-1] + height) + pad]), _apart(xs)
+            if len(ys) > 6 and len(xs) > 4:
+                grids.append((ys, xs))
+        i = max(last, i) + 1
+    return grids
+
+
+def _widen(img: Image.Image, rows: list[int], cols: list[int]) -> tuple[list[int], list[int]]:
+    """Adds what Tesseract left out of a table without rules: rows at its end and a column of row numbers on the left."""
+    ink = np.asarray(img.convert('L').filter(ImageFilter.MedianFilter(3))) < 140
+    height = int(statistics.median(b - a for a, b in zip(rows[1:], rows[2:-1])))
+    rows = list(rows)
+    while len(rows) < 200:
+        top = rows[-2] + height     # the last row takes a full step, the next one lies under it
+        band = ink[top:top + height, max(0, cols[0]):cols[-1]]
+        inside = [ink[top:top + height, a + 4:b - 4].any() for a, b in zip(cols, cols[1:])]
+        crossed = any(ink[top:top + height, x - 3:x + 4].any() for x in cols[1:-1])
+        if band.shape[0] < height or crossed or sum(inside) < 1 or not inside[0] and not inside[1]:
+            break
+        rows = rows[:-1] + [top, top + height]
+    x0 = max(0, cols[0] - 6 * height)
+    left = ink[rows[0]:rows[-1], x0:cols[0]]
+    used = np.flatnonzero(left.any(axis=0))
+    if not len(used):
+        return rows, cols
+    a, b = _segments(used, gap=max(4, int(0.25 * height)))[-1]
+    hits = sum(bool(left[r0 - rows[0]:r1 - rows[0], a:b + 1].any()) for r0, r1 in zip(rows, rows[1:]))
+    solid = left[:, a:b + 1].any(axis=1).mean() > 0.9       # the edge of the sheet, not text
+    if hits < 0.6 * (len(rows) - 1) or solid or b - a > 3 * height:
+        return rows, cols
+    return rows, [max(0, x0 + a - 10), (x0 + b + cols[0]) // 2] + cols[1:]
+
+
+def _is_table(table) -> bool:
+    """False for plain text caught in a frame: the edges of a sheet, a border or specks beside the text look like a grid
+    where one column is full and the others are empty but for a mark or two."""
+    words = sum(len(str(c or '').split()) for row in table for c in row)
+    if words < 10:
+        return words > 0
+    filled = sorted((sum(bool(row[c]) for row in table) for c in range(len(table[0]))), reverse=True)
+    return sum(filled[1:]) > 0.2 * filled[0]
+
+
 def _ocr_with_grids(img: Image.Image, grids, langs: str, data: dict | None = None,
                     check: CodeCheck | None = None) -> str:
     """Text above, beside and below each table from one OCR pass of the page; tables cell by cell."""
     if data is None:
         data = _tesseract_data(img, langs)
-    boxes = [(cols[0], rows[0], cols[-1], rows[-1]) for rows, cols in grids]
-    segments = [[] for _ in range(len(grids) + 1)]   # words before table k (above or beside it), then the rest
+    found = []
+    for rows, cols in grids:
+        crops = [[img.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
+                 for r0, r1 in zip(rows, rows[1:])]
+        table = _read_table(crops, langs, check)
+        if _is_table(table):
+            found.append((table, rows, cols))
+    boxes = [(cols[0], rows[0], cols[-1], rows[-1]) for _, rows, cols in found]
+    segments = [[] for _ in range(len(found) + 1)]   # words before table k (above or beside it), then the rest
     for i, t in enumerate(data['text']):
         if data['level'][i] != 5 or not t.strip():
             continue
         xc, yc = data['left'][i] + data['width'][i] / 2, data['top'][i] + data['height'][i] / 2
         if any(x0 <= xc <= x1 and y0 <= yc <= y1 for x0, y0, x1, y1 in boxes):
             continue
-        k = next((n for n, (x0, y0, x1, y1) in enumerate(boxes) if yc <= y1), len(grids))
+        k = next((n for n, (x0, y0, x1, y1) in enumerate(boxes) if yc <= y1), len(found))
         segments[k].append(i)
     blocks = []
-    for k in range(len(grids) + 1):
+    for k in range(len(found) + 1):
         if segments[k]:
             text = _ocr_layout(_data_text({key: [v[i] for i in segments[k]] for key, v in data.items()}))
             if text:
                 blocks.append(text)
-        if k < len(grids):
-            rows, cols = grids[k]
-            crops = [[img.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
-                     for r0, r1 in zip(rows, rows[1:])]
-            table = _read_table(crops, langs, check)
-            if any(any(c for c in r) for r in table):
-                if check is not None and _rows_lost(data, rows, cols):
-                    check.lost_rows += 1
-                blocks.append(table_to_markdown(_fix_columns(table)))
+        if k < len(found):
+            table, rows, cols = found[k]
+            if check is not None and _rows_lost(data, rows, cols):
+                check.lost_rows += 1
+            blocks.append(table_to_markdown(_fix_columns(table)))
     return _fix_lookalikes(_join_broken('\n\n'.join(blocks)), langs)
 
 
@@ -910,12 +1054,43 @@ def _letters_only(text: str) -> bool:
     return bool(re.search(r'[^\W\d_]', text)) and not re.search(r'\d', text) and len(text) <= 4
 
 
+def _digits(crop: Image.Image, lang: str) -> str:
+    """A cell read as a number and nothing else. A lone digit is sometimes not seen at all, then once more as one word
+    cut out close to its ink."""
+    ink = np.asarray(crop.filter(ImageFilter.MedianFilter(3))) < 140
+    ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
+    if not len(xs):
+        return ''
+    close = crop.crop((max(0, xs[0] - 3), max(0, ys[0] - 3), xs[-1] + 4, ys[-1] + 4))
+    for part, mode in ((crop, 7), (close, 8)):
+        big = part.resize((part.width * 2, part.height * 2), Image.BICUBIC).filter(ImageFilter.GaussianBlur(2))
+        text = _tesseract(ImageOps.expand(big, border=20, fill=255), lang, mode,
+                          '-c tessedit_char_whitelist=0123456789,.').strip()
+        if text:
+            return text
+    return ''
+
+
+def _narrow(crop: Image.Image, letters: int) -> bool:
+    """Fewer signs than letters were read, and each as narrow as a digit ('шт' run together is wider than tall)."""
+    ink = np.asarray(crop.filter(ImageFilter.MedianFilter(3))) < 140
+    ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
+    signs = _glyphs(crop)
+    return 0 < signs < letters / 1.5 and xs[-1] - xs[0] + 1 <= 0.8 * signs * (ys[-1] - ys[0] + 1)
+
+
+def _glyphs(crop: Image.Image) -> int:
+    """Separate signs side by side in a cell."""
+    ink = np.asarray(crop.filter(ImageFilter.MedianFilter(3))) < 140
+    return len(_segments(np.flatnonzero(ink.any(axis=0)), gap=1))
+
+
 def _check_numbers(table, crops, langs: str, check: CodeCheck) -> set[tuple[int, int]]:
     """Columns of numbers are read a second time from a slightly smoothed image: noise turns '72' into '12', and
     nothing in the text shows it. Where the readings differ, a third one decides and the number goes to the warnings.
     Returns the cells of these columns: no other step reads them again."""
     lang = next((x for x in langs.split('+') if x in _LATIN_LANGS), langs)
-    cells, odd = [], []
+    cells, odd, alone = [], [], set()
     for c in range(len(table[0]) if len(table) > 2 else 0):
         column = [(r, c) for r in range(1, len(table)) if table[r][c]]
         if sum(bool(_NUMBER.fullmatch(table[r][c])) for r, c in column) >= max(2, 0.6 * len(column)):
@@ -929,6 +1104,15 @@ def _check_numbers(table, crops, langs: str, check: CodeCheck) -> set[tuple[int,
     def read(where, image_filter, lang=lang):
         return [t for t, _ in _read_sheet([crops[r][c].filter(image_filter) for r, c in where], lang)]
 
+    for c in range(len(table[0]) if len(table) > 2 else 0):      # '1' alone in its column read as 'al'
+        for r in range(1, len(table)):
+            text = table[r][c]
+            if 1 < len(text) and _letters_only(text) and (r, c) not in cells and _narrow(crops[r][c], len(text)):
+                digits = _digits(crops[r][c], lang)
+                if _NUMBER.fullmatch(digits) and len(digits) == _glyphs(crops[r][c]):
+                    check.numbers.append(f'{table[0][c]} {digits}'.strip())
+                    table[r][c] = digits
+                    alone.add((r, c))
     if odd:
         for (r, c), new in zip(odd, read(odd, ImageFilter.GaussianBlur(1), langs)):
             if new and not re.search(r'\d', new):
@@ -937,7 +1121,7 @@ def _check_numbers(table, crops, langs: str, check: CodeCheck) -> set[tuple[int,
             elif sum(len(row[c]) <= 5 for row in table[1:]) > 0.8 * (len(table) - 1):      # a column of units
                 check.numbers.append(f'{table[0][c]} {table[r][c]}'.strip())
     if not cells:
-        return set(cells)
+        return set(cells) | alone
 
     def bare(text):
         return re.sub(r'\s', '', text).rstrip('.,').replace(',', '.')
@@ -945,22 +1129,19 @@ def _check_numbers(table, crops, langs: str, check: CodeCheck) -> set[tuple[int,
     second = dict(zip(cells, read(cells, ImageFilter.GaussianBlur(1))))
     differ = [(r, c) for r, c in cells if bare(second[r, c]) != bare(table[r][c]) or _letters_only(table[r][c])]
     if not differ:
-        return set(cells)
+        return set(cells) | alone
     third = dict(zip(differ, read(differ, ImageFilter.MedianFilter(3))))
     for r, c in differ:
         old, new = table[r][c], second[r, c]
         if not _NUMBER.fullmatch(new) or _NUMBER.fullmatch(old) and bare(third[r, c]) == bare(old):
             old, new = new, old
         if _letters_only(new):      # '77' read as 'УМ' twice: only digits are allowed now
-            crop = crops[r][c]
-            big = crop.resize((crop.width * 2, crop.height * 2), Image.BICUBIC).filter(ImageFilter.GaussianBlur(2))
-            digits = _tesseract(ImageOps.expand(big, border=20, fill=255), lang, 7,
-                                '-c tessedit_char_whitelist=0123456789,.').strip()
+            digits = _digits(crops[r][c], lang)
             new = digits if _NUMBER.fullmatch(digits) else new
         table[r][c] = new
         if _NUMBER.fullmatch(new) or _NUMBER.fullmatch(old) or _letters_only(new):
             check.numbers.append(f'{table[0][c]} {new}'.strip() + (f' or {old}' if _NUMBER.fullmatch(old) else ''))
-    return set(cells)
+    return set(cells) | alone
 
 
 def _rows_lost(data: dict, rows: list[int], cols: list[int]) -> bool:
