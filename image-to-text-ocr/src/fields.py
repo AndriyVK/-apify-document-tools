@@ -12,11 +12,11 @@ from .barcodes import fields_of_code
 
 # What a line with a sum is about. Longer names first: 'grand total' before 'total'
 LABELS = {
-    'subtotal': ('sub total', 'subtotal', 'net total', 'total net', 'net amount', 'net worth', 'amount before tax', 'total excl',
+    'subtotal': ('sub total', 'subtotal', 'net total', 'total net', 'net', 'net amount', 'net worth', 'amount before tax', 'total excl',
                  'total sales excl', 'zwischensumme', 'nettobetrag', 'netto', 'total ht', 'sous total', 'base imponible',
                  'imponibile', 'subtotale', 'wartosc netto', 'mezisoucet', 'сума без пдв', 'всього без пдв',
                  'разом без пдв', 'итого без ндс', 'сумма без ндс', 'без пдв', 'без ндс', 'проміжна сума', 'subtotaal'),
-    'grand': ('grand total', 'total rounded', 'rounded total', 'total amt rounded', 'total amount rounded', 'net total rounded',
+    'grand': ('grand total', 'total credit', 'credit total', 'amount credited', 'total rounded', 'rounded total', 'total amt rounded', 'total amount rounded', 'net total rounded',
               'total amount due', 'amount due', 'balance due', 'total due', 'total payable', 'amount payable', 'total incl',
               'total inclusive', 'nett total', 'total gross', 'gross total', 'total to pay', 'invoice total',
               'total sales incl', 'inclusive of gst', 'gesamtbetrag', 'gesamtsumme', 'rechnungsbetrag', 'zu zahlen', 'endbetrag', 'bruttobetrag',
@@ -240,7 +240,7 @@ def _find_time(rows, line: int) -> str | None:
 
 
 _NUMBER = re.compile(
-    r'(?P<what>tax invoice|invoice|inv|receipt|bill|cash bill|cashbill|document|doc|check|cheque|order|slip|bon|beleg|rechnung\w*|facture|factura|fattura|faktura|'
+    r'(?P<what>credit note|credit memo|tax invoice|invoice|inv|receipt|bill|cash bill|cashbill|document|doc|check|cheque|order|slip|bon|beleg|stornorechnung|storno|gutschrift|avoir|nota de cr[eé]dito|nota di credito|rechnung\w*|facture|factura|fattura|faktura|'
     r'чек|рахунок[- ]фактура|рахунок|видаткова накладна|накладна|акт|счет[- ]фактура|счет|счёт|накладная)(?:\s+на\s+(?:сплату|оплату))?\s*'
     r'(?P<no>(?:number|nummer|num|nr|no|n°|№|#|номер|numero|número|id)\s?[.:#;,]*\s*|[:#№]\s*|(?=\S*\d))'
     r'[:.;#-]*\s*(?P<id>[A-ZА-ЯІЇЄҐ0-9][\w/.-]*(?:\s?[-/]\s?[\w/-]+)?)', re.I)
@@ -256,7 +256,8 @@ def _find_number(rows) -> str | None:
                 continue
             marked = bool(re.search(r'\w|№|#', m['no'] or ''))
             what = m['what'].lower()
-            rank = (marked, not re.match(r'order|slip|check|акт', what), sum(c.isdigit() for c in token) >= 4, -i)
+            refers = bool(re.search(r'\b(?:refers?|reference|original|zu|до|к)\b', row['text'][:m.start()] + ' ' * (m.start() > 0), re.I))
+            rank = (not refers, marked, not re.match(r'order|slip|check|акт', what), sum(c.isdigit() for c in token) >= 4, -i)
             if best is None or rank > best[0]:
                 best = (rank, token)
     return best[1] if best else None
@@ -393,8 +394,9 @@ def _as_name(row: dict) -> str | None:
     letters = len(re.findall(r'[^\W\d_]', text))
     long_words = [w for w in re.findall(r'[^\W\d_]+', text) if len(w) >= 3]
     if letters < 4 or not long_words or letters < 0.6 * len(text.replace(' ', '')) or _NOT_NAME.search(text) or _BUYER.match(text) \
+            or _BACK.search(text) and not _FIRM.search(text) \
             or sum(map(len, long_words)) < 0.4 * letters or re.match(r'\d{5}\b', text) \
-            or re.search(r'\d[.,]\d\d\b', text):
+            or re.search(r'\d[.,]\d{2,3}\b', text):
         return None
     return text
 
@@ -446,13 +448,14 @@ def _near(a: float, b: float, by: float = 0.011) -> bool:
 
 
 _GROUPED = re.compile(r'(?<![\d.,/-])\d{1,3}(?:\s?[.,]\s?\d{3})+(?!\s?[.,]?\d)')
-_REFUND = re.compile(r'refund|returned|повернення|возврат|gutschrift|erstattung|remboursement|reembolso|rimborso|zwrot', re.I)
 _SUMMARY = re.compile(r'(?:gst|tax|vat|sst)\s*(?:summary|code|analysis)|summary', re.I)
 
 
-def _pick_total(rows) -> dict:
-    sums = _sums(rows)
-    every = [(v, cents, i) for i, r in enumerate(rows) for v, cents, _ in _amounts(r['text'])]
+def _pick_total(rows, back: bool = False) -> dict:
+    """`back`: a refund, its sums may have a minus."""
+    sign = abs if back else lambda v: v
+    sums = [{**s, 'value': sign(s['value']), 'all': [sign(v) for v in s['all']]} for s in _sums(rows)]
+    every = [(sign(v), cents, i) for i, r in enumerate(rows) for v, cents, _ in _amounts(r['text'])]
     coins = sum(cents for _, cents, _ in every)
     # sums without cents (rupiah, yen): written with thousands groups, else a bare number is a quantity
     whole = sum(len(_GROUPED.findall(r['text'])) for r in rows)
@@ -474,11 +477,6 @@ def _pick_total(rows) -> dict:
     for s in sums:
         if len(s['all']) == 2 and table and s['line'] > table[0] and min(s['all']) >= 0 and s['all'][1]:
             made.add(round(sum(s['all']), 2))
-    if back := [s for s in by('grand', 'total') if s['value'] < 0]:       # money given back
-        if _REFUND.search(' '.join(r['text'] for r in rows)):
-            v = back[-1]['value']
-            same = any(_near(abs(o['value']), -v, 0.001) for o in by('cash', 'change'))
-            return {'total': v, 'proof': ['cash'] if same else [], 'sums': sums, 'line': back[-1]}
     options = []
     for s in by('grand', 'total'):
         v = s['value']
@@ -525,17 +523,22 @@ def _pick_total(rows) -> dict:
     return {'sums': sums, 'proof': []}
 
 
-_BACK = re.compile(r'\b(?:refund|returned goods|sales return|повернення|возврат\w*|gutschrift|erstattung|remboursement|reembolso|rimborso|zwrot)\b', re.I)
+_BACK = re.compile(r'\b(?:refund|credit note|credit memo|avoir|nota de cr[eé]dito|nota di credito|storno\w*|накладна на повернення|returned goods|sales return|повернення|возврат\w*|gutschrift|erstattung|remboursement|reembolso|rimborso|zwrot)\b', re.I)
+_NOTE = re.compile(r'credit (?:note|memo)|avoir|gutschrift', re.I)
 _BACK_WITH = set('cash card credit debit visa mastercard refund refunded receipt slip note total amount sale sales return returned goods '
                  'чек чека видатковий фіскальний повернення товару коштів сума разом готівка картка возврат возврата прихода '
                  'кассовый сумма итого наличными картой gutschrift erstattung beleg betrag remboursement montant reembolso '
-                 'importe rimborso importo zwrot paragon kwota'.split())
+                 'importe rimborso importo zwrot paragon kwota memo avoir facture nota crédito credito storno stornorechnung '
+                 'stornobeleg rechnung nummer number накладна накладная товара'.split())
 
 
 def _is_refund(rows) -> bool:
     """A title or a sum that says the money went back. Any other word in the line makes it a rule of the shop:
     'No cash refund', 'Refund within 7 days'."""
-    for row in rows:
+    paid = [s['line'] for s in _sums(rows) if s['kind'] in ('subtotal', 'grand', 'total', 'cash')]
+    for i, row in enumerate(rows):
+        if paid and i > paid[0] and _NOTE.search(row['text']):
+            continue            # below the sums a credit note is a way to pay
         if _BACK.search(row['text']):
             others = [w for w in re.findall(r'[^\W\d_]{3,}', row['text'].lower()) if w not in _BACK_WITH]
             if not others and not re.search(r'\b(?:no|n0|ng|не|без|if)\b', row['text'], re.I):
@@ -589,7 +592,10 @@ def read_fields(words: list[dict], codes: list[dict] = (), order: str = 'auto') 
         for k, v in said.items():
             from_code.setdefault(k, v)
     page = '\n'.join(r['text'] for r in rows)
-    found = _pick_total(rows)
+    back = _is_refund(rows)
+    found = _pick_total(rows, back)
+    if not back and any(s['kind'] == 'grand' and s['value'] < 0 for s in found['sums']) and not found.get('total'):
+        back, found = True, _pick_total(rows, True)      # nothing but a negative total
     fields: dict = {}
     notes: list[str] = []
     if re.search(r'invoice|rechnung|facture|factura|fattura|faktura|рахунок|накладна|счет|счёт', page, re.I):
@@ -656,8 +662,9 @@ def read_fields(words: list[dict], codes: list[dict] = (), order: str = 'auto') 
             notes = [n for n in notes if not n.startswith('date ')]
         if paid:
             fields['totalConfirmed'] = not clash
-    if 'total' in fields and _is_refund(rows):
-        fields['documentType'], fields['total'] = 'refund', -abs(fields['total'])
+    if back and ('total' in fields or 'documentType' in fields):
+        fields['documentType'] = 'refund'
+        fields.update({k: -abs(fields[k]) for k in ('subtotal', 'tax', 'total') if k in fields})
     # a book page with the word 'invoice' is not an invoice
     if 'total' not in fields and not from_code \
             and not ('documentType' in fields and {'number', 'date', 'iban', 'sellerTaxId'} & set(fields)):

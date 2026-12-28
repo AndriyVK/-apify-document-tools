@@ -2,7 +2,7 @@
     "actorSpecification": 1,
     "name": "document-to-markdown",
     "title": "Document to Markdown for AI: PDF to Markdown, OCR, Tables, Word",
-    "description": "PDF to Markdown and JSON for LLM and RAG from file or Google Drive links: text and scanned PDFs, images (OCR incl. Ukrainian, Russian), Word DOCX/DOC, Excel XLSX/XLS, PowerPoint, ODT, RTF, HTML. Tables from PDFs and scans as JSON rows; RAG chunks. From $2 per 1,000 pages, OCR only for scans.",
+    "description": "Document to Markdown for LLM and RAG: PDF to Markdown and JSON, scanned PDFs and images (OCR incl. Ukrainian, Russian), DOCX to Markdown, Word, Excel, PowerPoint, HTML, Google Drive links. PDF table extraction to JSON rows, PDF parser with RAG chunks. From $2 per 1,000 pages, OCR only for scans.",
     "version": "0.1",
     "buildTag": "latest",
     "input": "./input_schema.json",

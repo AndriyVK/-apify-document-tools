@@ -249,3 +249,32 @@ def test_seller_is_no_scrap():
     assert f['seller'] == 'ФОП Зразок Іван Петрович' and f['sellerTaxId'] == '3012345678'
     f, _ = read_fields(words('Invoice', 'Change 0', 'Oak table 240', ('Total', '10.00')))
     assert 'seller' not in f
+
+
+def test_credit_notes():
+    f, notes = read_fields(words('CREDIT NOTE', 'Example Joinery Ltd', 'Credit note no: CN-0042', 'Date: 9 December 2026',
+                                 'Refers to invoice INV-2291', ('Oak table, returned', '1,000.00'), ('Net', '1,000.00'), ('VAT 20%', '200.00'),
+                                 ('Total credit', '1,200.00')))
+    assert (f['documentType'], f['number'], f['seller'], f['subtotal'], f['tax'], f['total'], f['totalConfirmed'], notes) == (
+        'refund', 'CN-0042', 'Example Joinery Ltd', -1000.0, -200.0, -1200.0, True, [])
+    f, _ = read_fields(words('STORNORECHNUNG Nr. S-2026-09', 'Muster Werkzeug GmbH, USt-IdNr. DE123456789', 'Datum: 02.12.2026',
+                             'zu Rechnung 2026-0417', ('Nettobetrag', '-1.037,45'), ('MwSt. 19 %', '-197,12'), ('Gesamtbetrag', '-1.234,57 EUR')))
+    assert (f['documentType'], f['number'], f['total'], f['totalConfirmed']) == ('refund', 'S-2026-09', -1234.57, True)
+    f, _ = read_fields(words('Invoice no: INV-7', 'Example Ltd', 'Paid by credit note', ('Total', '50.00')))
+    assert f['documentType'] == 'invoice' and f['total'] == 50.0
+
+
+def test_paid_with_a_credit_note():
+    f, _ = read_fields(words('SHOP LTD', ('Sub total', '263.02'), ('GST 6%', '15.78'), ('Total', '278.80'), 'CREDIT NOTE', ('Change', '0.00')))
+    assert f['total'] == 278.8 and f.get('documentType') != 'refund'
+
+
+def test_goods_with_a_price_are_no_seller():
+    f, _ = read_fields(words('2 (MD] SOFT STEAMED CHOCOCA 20,000', ('Total', '20,000'), ('Cash', '20,000')))
+    assert 'seller' not in f and f['total'] == 20000
+
+
+def test_title_of_a_credit_memo_is_no_seller():
+    for title in ('CREDIT MEMO', 'CREDIT NOTE', 'GUTSCHRIFT', '*** REFUND ***'):
+        f, _ = read_fields(words(title, 'Sample Paper Co', 'No. CM-118', ('Total', '-40.00')))
+        assert f['seller'] == 'Sample Paper Co' and f['documentType'] == 'refund', title

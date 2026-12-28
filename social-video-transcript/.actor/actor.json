@@ -2,7 +2,7 @@
     "actorSpecification": 1,
     "name": "social-video-transcript",
     "title": "Video Transcript & Translation: YouTube, TikTok, Reels to Text",
-    "description": "Video to text: transcripts and SRT/VTT subtitles of YouTube, TikTok, Instagram Reels, Facebook and X videos; translate them into Ukrainian and 20 more languages in the same run (multilingual). Captions first, Whisper speech to text when there are none. Failed videos are free. No API key.",
+    "description": "Video transcript from a link: YouTube transcript, TikTok transcript, Instagram Reels, Facebook and X video to text and SRT/VTT. Video translation into Ukrainian and 20 more languages in the same run. Captions first, Whisper speech to text when there are none. Failed videos are free. No API key.",
     "version": "0.1",
     "buildTag": "latest",
     "input": "./input_schema.json",

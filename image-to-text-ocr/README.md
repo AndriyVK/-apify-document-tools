@@ -120,7 +120,7 @@ With `extractFields` every page gets `fields` (`null` when the page does not loo
 }
 ```
 
-- `documentType` is `receipt`, `invoice` or `refund`; the total of a refund is negative.
+- `documentType` is `receipt`, `invoice` or `refund` (also a credit note); the sums of a refund are negative.
 - A field that was not found is absent; `dateText` is the date as printed, `date` is always `YYYY-MM-DD`.
 - `totalConfirmed: false` means that no other number of the page agrees with the total: check it by eye. The reason is
   also in `warnings`.
