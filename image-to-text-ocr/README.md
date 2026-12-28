@@ -1,4 +1,4 @@
-# Image to Text OCR: Tables, Invoices & Scans, 38 Languages
+# Image to Text OCR: Extract Text & Tables from Images & Scans
 
 Extract text from images and scanned PDFs in bulk - screenshots, photos of documents, receipts, scans - with the
 confidence and position of every line and word.
@@ -13,6 +13,12 @@ confidence and position of every line and word.
   bounding boxes in pixels of the original image - ready for highlighting, redaction or data extraction.
 - **Tables from scans and photos** - ruled and without rules (invoices, price lists): returned as `tables` (rows of
   cells) and a Markdown table, with numbers kept as printed (`40 530,00`, `2 500`).
+- **Receipt OCR and invoice OCR with fields:** switch on `extractFields` and get seller, tax ID, number, date, time,
+  currency, net sum, tax, total and IBAN as JSON. The total is checked against other numbers of the page (cash minus
+  change, net plus tax, the QR code): `totalConfirmed` tells which totals to trust and which to look at. No extra charge.
+- **QR code reader and barcode reader:** `detectCodes` returns every code of the page with its type, text and position -
+  QR, Data Matrix and Aztec at any angle; PDF417, EAN, UPC, Code 128, Code 39 and ITF upright, upside down or on their side,
+  with a tilt of up to about 10 degrees. No extra charge.
 - **Scan to searchable PDF:** switch on `searchablePdf` and get every file back as a PDF that looks the same, with the
   recognized text under the page - search it with Ctrl+F, select and copy. No extra charge.
 - **Several languages done right:** with Ukrainian and Russian together, each page is read with its own language
@@ -24,7 +30,7 @@ confidence and position of every line and word.
 
 | | This Actor | Typical alternatives in the Apify Store (Nov 2026) |
 |---|---|---|
-| **Price** | **$4 per 1,000 images**, no start fee per image | $4-7 per 1,000 (Google Lens wrappers), some add a fee per image |
+| **Price** | **from $4 per 1,000 images** ($4.50 on Bronze, $5 on the free plan), no start fee per image | $4-7 per 1,000 (Google Lens wrappers), some add a fee per image |
 | **Output** | Text **plus** every line and word with confidence and bounding box | Often plain text only |
 | **Tables** | Ruled and borderless tables as rows of cells and Markdown, numbers as printed (`40 530,00`) | Columns read one after another, rows mixed up |
 | **Languages** | 38, several at once - incl. Ukrainian, Arabic, Chinese, Japanese, Hindi | Often English-first |
@@ -54,6 +60,9 @@ confidence and position of every line and word.
 | `layout` | `auto` (documents, columns), `single-block`, `single-line`, `sparse` (screenshots, receipts, signs) |
 | `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `autoRotate` | Detect and fix page orientation before OCR |
+| `extractFields` | Find the fields of a receipt or an invoice, see [below](#receipt-and-invoice-fields) |
+| `dateOrder` | For `extractFields`: how to read `03/04/2026` - `auto`, `dmy` (3 April) or `mdy` (March 4) |
+| `detectCodes` | Read QR codes and barcodes: `codes` with type, text and position |
 | `searchablePdf` | Also save every source file as a searchable PDF, link in `pdfUrl` |
 | `replaceTextLayer` | For `searchablePdf`: replace the invisible text that a scan already has (old archives often have a bad one) with the new text |
 | `includeLines` / `includeWords` | Return lines / words with confidence and bounding box |
@@ -92,11 +101,46 @@ with the run: download it before the run storage expires (7 days on the free Api
 `bbox` is `[x, y, width, height]` in pixels. A file that cannot be downloaded or opened gets an `error` field instead
 and is **not charged**.
 
+## Receipt and invoice fields
+
+With `extractFields` every page gets `fields` (`null` when the page does not look like a receipt or an invoice):
+
+```json
+"fields": {
+  "documentType": "receipt",
+  "seller": "ТОВ \"ПРИКЛАД МАРКЕТ\"",
+  "sellerTaxId": "123456789012",
+  "number": "1845021",
+  "date": "2026-12-28",
+  "dateText": "28.12.2026",
+  "time": "14:35",
+  "tax": 14.57,
+  "total": 87.4,
+  "totalConfirmed": true
+}
+```
+
+- `documentType` is `receipt`, `invoice` or `refund`; the total of a refund is negative.
+- A field that was not found is absent; `dateText` is the date as printed, `date` is always `YYYY-MM-DD`.
+- `totalConfirmed: false` means that no other number of the page agrees with the total: check it by eye. The reason is
+  also in `warnings`.
+- `iban` is returned only when its check digits are right.
+- The QR code of a document is read too and helps when the print is bad. When a confirmed print and the QR code differ
+  (two receipts in one picture), the print is taken and the total is not confirmed. Known codes: fiscal receipts of Ukraine, payment codes of
+  the National Bank of Ukraine and SEPA, Swiss QR-bill, Czech SPAYD.
+- The names of the sums are recognized in English, Ukrainian, German, French, Spanish, Italian, Polish, Czech, Dutch,
+  Russian and Indonesian. Set `languages` to the language of the document.
+- **How exact it is.** Measured in December 2026 on 120 photos and scans of shop receipts from the public SROIE set that
+  were not used for tuning: the total was right on 98, the date on 98, the seller on 103. The total was marked as
+  confirmed on 90 of them: 85 were exact, 88 within 2 cents. Clean invoices read better, crumpled and faded receipts
+  worse: on 66 low-quality phone photos of the CORD set the total was found on 35 and right on 28, and all 7 that were
+  marked as confirmed were right. Keep a check by eye for totals that are not confirmed.
+
 ## Pricing
 
 | Event | Price | What counts |
 |---|---|---|
-| `image` | **$4 per 1,000** | one OCR'd image, TIFF frame or PDF page |
+| `image` | **$4.50 per 1,000** ($5 on the free plan, $4.20 on Silver, $4 on Gold and higher) | one OCR'd image, TIFF frame or PDF page |
 
 Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
@@ -147,4 +191,4 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~image-to-text-ocr/run-sync-
 ## About the author
 
 I am a developer from Ukraine and I build these Actors myself. [LadomSoft](https://ladomsoft.com.ua/) (ladomsoft.com.ua) is my own online
-app store, and this Actor has a page there: [Image to Text OCR: Tables, Invoices & Scans, 38 Languages](https://ladomsoft.com.ua/product/apify-image-to-text-ocr/) (in Ukrainian).
+app store, and this Actor has a page there: [Image to Text OCR: Extract Text & Tables from Images & Scans](https://ladomsoft.com.ua/product/apify-image-to-text-ocr/) (in Ukrainian).

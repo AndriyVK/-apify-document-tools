@@ -12,6 +12,7 @@ import pytesseract
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
 from . import tables as tb
+from .fields import best_fields
 from .codes import CodeCheck
 from .contrast import few, is_text, probe, stronger
 
@@ -124,6 +125,23 @@ def rotation_hint(img: Image.Image, result: dict) -> str | None:
     if not int(osd.get('rotate', 0)) or float(osd.get('orientation_conf', 0)) < SURE_TURN:
         return None
     return f"The page looks rotated by {int(osd['rotate'])} degrees and was read badly: switch on autoRotate."
+
+
+def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[dict], order: str = 'auto') -> tuple[dict | None, list[str]]:
+    """Fields of a receipt or an invoice. The page is read once more as a single block when its total is not confirmed:
+    the automatic layout loses the column of prices of narrow receipts."""
+    def readings():
+        yield words
+        prepared = prepare(img)
+        scale = img.width / prepared.width
+        try:
+            data = _tess_data(prepared, langs, 'single-block')
+        except OcrError:
+            return          # the first reading is enough: the page must not be lost for its fields
+        yield [{'text': t, 'confidence': float(c), 'bbox': [round(v * scale) for v in box]}
+               for t, c, *box in zip(data['text'], data['conf'], data['left'], data['top'], data['width'], data['height'])
+               if t.strip() and float(c) >= 0]
+    return best_fields(readings(), codes, order)
 
 
 def _tess_data(img: Image.Image, langs: str, psm: str) -> dict:

@@ -160,6 +160,26 @@
             "description": "Detect pages scanned sideways or upside down and rotate them before OCR (a bit slower).",
             "default": false
         },
+        "extractFields": {
+            "title": "Receipt and invoice fields",
+            "type": "boolean",
+            "description": "Find the fields of a receipt or an invoice: seller, tax ID, number, date, time, currency, net sum, tax, total and IBAN. The total is compared with other numbers of the page (cash minus change, net plus tax, the QR code), see totalConfirmed. No extra charge.",
+            "default": false
+        },
+        "dateOrder": {
+            "title": "Date order for fields",
+            "type": "string",
+            "description": "How to read dates like 03/04/2026 in receipts and invoices.",
+            "enum": ["auto", "dmy", "mdy"],
+            "enumTitles": ["Auto", "Day first (3 April)", "Month first (March 4)"],
+            "default": "auto"
+        },
+        "detectCodes": {
+            "title": "QR codes and barcodes",
+            "type": "boolean",
+            "description": "Read QR codes and barcodes of the page (QR, Data Matrix, Aztec, PDF417, EAN, UPC, Code 128, Code 39, ITF and more): type, text and position. No extra charge.",
+            "default": false
+        },
         "searchablePdf": {
             "title": "Searchable PDF",
             "type": "boolean",

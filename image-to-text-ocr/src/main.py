@@ -9,8 +9,9 @@ import tempfile
 import httpx
 from apify import Actor
 
+from .barcodes import read_codes
 from .download import DownloadError, download
-from .ocr import OcrError, detect_kind, iter_pages, ocr, rotate_upright, rotation_hint, text_length
+from .ocr import OcrError, detect_kind, iter_pages, ocr, read_document, rotate_upright, rotation_hint, text_length
 from .searchable import SearchablePdf
 
 EVENT_IMAGE = 'image'
@@ -54,6 +55,9 @@ async def main() -> None:
         make_pdf = bool(inp.get('searchablePdf', False))
         store = await Actor.open_key_value_store() if make_pdf else None
         auto_rotate = bool(inp.get('autoRotate', False))
+        with_codes = bool(inp.get('detectCodes', False))
+        with_fields = bool(inp.get('extractFields', False))
+        date_order = str(inp.get('dateOrder') or 'auto')
         replace_layer = bool(inp.get('replaceTextLayer', False))
 
         charging = Actor.get_charging_manager()
@@ -85,10 +89,21 @@ async def main() -> None:
                             rotated = 0
                             if auto_rotate:
                                 img, rotated = await asyncio.to_thread(rotate_upright, img)
-                            res = await asyncio.to_thread(ocr, img, lang, psm, with_words,
+                            res = await asyncio.to_thread(ocr, img, lang, psm, with_words or with_fields,
                                                           code_alphabet=alphabet, layer=make_pdf)
                             if not auto_rotate and (hint := await asyncio.to_thread(rotation_hint, img, res)):
                                 res.setdefault('warnings', []).append(hint)
+                            codes = await asyncio.to_thread(read_codes, img) if with_codes or with_fields else []
+                            if with_codes:
+                                res['codes'] = codes
+                            if with_fields:
+                                used = '+'.join(res.get('languagesUsed') or langs)
+                                res['fields'], notes = await asyncio.to_thread(
+                                    read_document, img, used, res['words'], codes, date_order)
+                                if notes:
+                                    res.setdefault('warnings', []).extend(notes)
+                                if not with_words:
+                                    res.pop('words')
                             if make_pdf:
                                 own = await asyncio.to_thread(text_length, src, page) if kind == 'pdf' else 0
                                 await asyncio.to_thread(pdf.add, page, img, rotated, res.pop('_layer'), own)

@@ -81,6 +81,14 @@
                 },
                 "description": "Language order actually used, when the page was read with its own language first"
             },
+            "codes": {
+                "type": "array",
+                "description": "QR codes and barcodes: type, text, bbox [x, y, width, height] (with detectCodes)"
+            },
+            "fields": {
+                "type": ["object", "null"],
+                "description": "Receipt or invoice fields: seller, number, date, total and others; null when the page is not such a document (with extractFields)"
+            },
             "pdfUrl": {
                 "type": "string",
                 "description": "Searchable PDF of the whole source file (only with searchablePdf)"
