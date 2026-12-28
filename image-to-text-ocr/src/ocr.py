@@ -14,7 +14,7 @@ import pytesseract
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
 from . import tables as tb
-from .fields import best_fields
+from .fields import best_fields, has_sums
 from .codes import CodeCheck
 from .contrast import few, is_text, probe, stronger
 
@@ -166,7 +166,11 @@ def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[d
     def readings():
         yield words
         prepared = prepare(img)
-        yield read(prepared, img.width / prepared.width)
+        block = read(prepared, img.width / prepared.width)
+        yield block
+        if not codes and max(sum(w['confidence'] > 60 for w in r) for r in (words, block)) >= 60 \
+                and not has_sums(words) and not has_sums(block):
+            return              # well read and without sums: a page of a book, a letter, not a receipt
         # a large even scan gains nothing from even light
         if time.monotonic() - started < LONG_PAGE and (max(img.size) <= 1600 or is_photo(img)):
             view, scale = even_light(prepared), img.width / prepared.width

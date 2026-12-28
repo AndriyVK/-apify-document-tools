@@ -706,6 +706,13 @@ def read_fields(words: list[dict], codes: list[dict] = (), order: str = 'auto') 
     return {k: fields[k] for k in keys if k in fields}, notes
 
 
+def has_sums(words: list[dict]) -> bool:
+    """Whether something in the reading looks like a receipt or an invoice: two sums, or a sum with its name."""
+    rows = _rows(words)
+    coins = sum(cents for r in rows for _, cents, _ in _amounts(r['text'])) + sum(len(_GROUPED.findall(r['text'])) for r in rows)
+    return not _is_prose(rows) and (coins >= 2 or any(s['kind'] in ('grand', 'total', 'subtotal', 'cash') for s in _sums(rows)))
+
+
 def best_fields(readings, codes: list[dict] = (), order: str = 'auto') -> tuple[dict | None, list[str]]:
     """Fields from several readings of one page: `readings` gives lists of words, the next one is asked for only while the
     total is not confirmed. Two readings that agree on the total confirm nothing: they can share a mistake."""

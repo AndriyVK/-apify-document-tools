@@ -168,6 +168,7 @@ Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by defaul
 
 ## Guides
 
+- [Read a crumpled receipt with Python - the QR code, date and total that usual scanners miss](https://andriyvk.github.io/crumpled-receipt-qr-code-ocr-python/)
 - [Make a scanned PDF searchable with Python - OCR, sideways pages and Ctrl+F](https://andriyvk.github.io/scanned-pdf-to-searchable-pdf-python/)
 - [From a scanned price list to a spreadsheet - example with Document to Markdown](https://andriyvk.github.io/scanned-price-list-to-csv/)
   ([українською](https://andriyvk.github.io/uk/skan-prais-lysta-v-tablytsiu/))

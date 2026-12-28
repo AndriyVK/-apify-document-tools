@@ -7,7 +7,7 @@ import zxingcpp
 from PIL import Image
 
 from src.barcodes import fields_of_code, read_codes
-from src.fields import _amounts, _iban_ok, _label, best_fields, read_fields
+from src.fields import _amounts, _iban_ok, _label, best_fields, has_sums, read_fields
 
 
 def words(*lines, width=1000):
@@ -300,3 +300,8 @@ def test_qr_code_when_the_print_is_bad():
 def test_a_contract_with_vat_is_no_receipt():
     assert read_fields(words('ДОГОВІР № 12 від 03.12.2026', 'ТОВ "Приклад" і ФОП Приклад О. І.', 'Загальна сума договору становить 48 000,00 грн,',
                              'у тому числі ПДВ 8 000,00 грн.')) == (None, [])
+
+
+def test_has_sums():
+    assert has_sums(words(*UA)) and has_sums(words(('Total', '10.00'))) and has_sums(words(('Coffee', '3.50'), ('Tea', '2.10')))
+    assert not has_sums(words('It was a bright cold day in April', 'and the clocks were striking thirteen')) and not has_sums([])
