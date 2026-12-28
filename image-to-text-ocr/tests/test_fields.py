@@ -278,3 +278,25 @@ def test_title_of_a_credit_memo_is_no_seller():
     for title in ('CREDIT MEMO', 'CREDIT NOTE', 'GUTSCHRIFT', '*** REFUND ***'):
         f, _ = read_fields(words(title, 'Sample Paper Co', 'No. CM-118', ('Total', '-40.00')))
         assert f['seller'] == 'Sample Paper Co' and f['documentType'] == 'refund', title
+
+
+def test_sum_of_a_ukrainian_receipt_by_its_tax():
+    """'СУМА' in tall letters is often not read: the payment and the tax that is inside it say the same."""
+    bad = words('POU day Р', ('ба', '644,66 ГРН'), ('Mab а 28, д9х', '107, 44'), ('БЕЗГОТІВКОВА', '644,66 ГРН'), 'ФІСКАЛЬНИЙ ЧЕК')
+    f, notes = read_fields(bad)
+    assert f['total'] == 644.66 and f['totalConfirmed'] and 'seller' not in f and not notes
+
+
+def test_qr_code_when_the_print_is_bad():
+    qr = [{'text': 'https://cabinet.tax.gov.ua/cashregs/check?fn=4001011943&id=9czrl&sm=91.85&time=1655&date=20261210'}]
+    f, notes = read_fields(words('ТОВ "ПРИКЛАД"', ('БЕЗГОТІВКОВА', '91.85 ГРН'), ('СУМА', '91.05 ГРН')), qr)      # one digit misread
+    assert f['total'] == 91.85 and f['totalConfirmed'] and not notes and f['cashRegister'] == '4001011943'
+    f, notes = read_fields(words('фіскальний чек', 'ФН 4001011943'), qr)            # the cash register is the same
+    assert f['total'] == 91.85 and f['totalConfirmed']
+    f, notes = read_fields(words('фіскальний чек', 'ФН 4009999999'), qr)            # nothing says it is this receipt
+    assert f['total'] == 91.85 and not f['totalConfirmed'] and 'taken from the QR code' in notes[0]
+
+
+def test_a_contract_with_vat_is_no_receipt():
+    assert read_fields(words('ДОГОВІР № 12 від 03.12.2026', 'ТОВ "Приклад" і ФОП Приклад О. І.', 'Загальна сума договору становить 48 000,00 грн,',
+                             'у тому числі ПДВ 8 000,00 грн.')) == (None, [])

@@ -8,6 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 import zxingcpp
 from PIL import Image
 
+from .bentqr import read_bent
+
 LINEAR = ('EAN', 'UPC', 'Code', 'ITF', 'Codabar', 'DataBar')
 NO_CHECK_DIGIT = ('ITF', 'Codabar', 'Code 39')      # these formats can be seen in ordinary print: short ones are noise
 MIN_THICK = 0.04                                    # a "barcode" thinner than this part of its length is a line of text
@@ -50,9 +52,15 @@ def read_codes(img: Image.Image) -> list[dict]:
             continue
         if kind.startswith(NO_CHECK_DIGIT) and len(text) < 6:
             continue
+        if kind.startswith(('Micro QR', 'rMQR')) and len(text) < 6:       # seen in the middle of a crumpled QR code
+            continue
         item = {'type': kind, 'text': text, 'bbox': [round(v / scale) for v in box]}
         if item not in out:
             out.append(item)
+    try:
+        out += [c for c in read_bent(img, [c['bbox'] for c in out]) if c['text'] not in [o['text'] for o in out]]
+    except Exception:  # noqa: BLE001 - an odd picture: the codes that were read stay
+        pass
     return sorted(out, key=lambda c: (c['bbox'][1], c['bbox'][0]))
 
 

@@ -308,7 +308,7 @@ _SELLER = re.compile(r'\b(seller|sold by|vendor|supplier|from|issued by|verkäuf
 _BUYER = re.compile(r'\b(client|buyer|bill to|sold to|customer|ship to|käufer|kunde|acheteur|cliente|nabywca|odběratel|'
                     r'покупець|замовник|абонент|споживач|платник|покупатель|заказчик)\b\s*[:.]?', re.I)
 _FIRM = re.compile(r'\b(?:s[o0d]n\.?\s?b[hn][do]|bhd|ltd|limited|llc|l\.l\.c|inc|corp|plc|gmbh|ag|kg|ug|s\.?a\.?r\.?l|sas|s\.?l\.?|s\.?r\.?l|s\.?p\.?a|'
-                   r'sp\.? z o\.?o|s\.?r\.?o|a\.?s|b\.?v|oy|ab|enterprise|trading|restaurant\w*|store|market|shop|cafe|hotel|'
+                   r'sp\.? z o\.?o|s\.?r\.?o|a\.?s|b\.?v|oy|ab|enterprise|trading|restaurant\w*|store|market|mart|shop|cafe|hotel|'
                    r'тов|фоп|пп|тзов|ат|ооо|ип|ао|зао|оао|магазин|кафе|ресторан|супермаркет|аптека)\b', re.I)
 _NOT_NAME = re.compile(r'invoice|receipt|cash bill|\btel\b|\bfax\b|phone|www\.|http|@|\bdate\b|\btime\b|\bno\b\.?\s?\d|welcome|thank|tax id|\bgst\b|\bvat\b|'
                        r'\breg\b|cashier|^cash$|date of|\bqty\b|amount|price|description|total|чек|рахунок|накладна|счет|дата|адреса|адрес|вул\.|ул\.|\bм\. |jalan|\bjln\b|\d+\s+(?:\w+\s+){1,3}(?:st|ave|avenue|rd|road|blvd|lane|ln|drive|dr)\b|\blot\b|street|\bfloor\b|\blevel\b|'
@@ -359,6 +359,8 @@ def _find_seller(rows) -> tuple[str | None, int]:
             continue
         row = rows[i]
         conf = sum(w['confidence'] for w in row['words']) / len(row['words'])
+        if conf < 45:
+            continue
         score = 3 * bool(_FIRM.search(text)) + conf / 50 + min(row['h'] / usual, 2) - 0.35 * i - 2 * text.islower()
         if best is None or score > best[0]:
             best = (score, text, i)
@@ -377,6 +379,7 @@ def _find_seller(rows) -> tuple[str | None, int]:
     return name, i
 
 
+_LEGAL = re.compile(r'\b(?:тов|фоп|пп|ат|тдв|ооо|ип|sdn|bhd|ltd|llc|gmbh|inc|s\.?r\.?l|sp\. z)\b', re.I)
 _SUFFIX = re.compile(r'\b(?:s[o0d]n\.?\s?b[hn][do]\.?|bhd|ltd|llc|inc|gmbh|co\.?\s?\(\w\))', re.I)
 
 
@@ -385,10 +388,14 @@ _ID_TAIL = re.compile(r'[,;(\s]+(?:код\s+)?(?:єдрпоу|рнокпп|іп�
 
 def _as_name(row: dict) -> str | None:
     """The line as a name of a shop or a company, None when it is something else."""
-    text = re.sub(r'\([\w\s:.-]*\d[\w\s.-]*\)?', ' ', row['text']).strip(' |:.,;*=-_~\'"‘’“”')
+    text = re.sub(r'\([\w\s:.-]*\d[\w\s.-]*\)?', ' ', row['text']).strip(' |:.,;*=-_~\'"‘’“”([{')
     text = re.sub(r'\s+', ' ', _ID_TAIL.sub('', text)).strip(' ,;')
     if _label(text) and not _FIRM.search(text):
         return None             # 'Paid', 'Change 0': the name of a sum
+    if re.search(r'[a-z]', text, re.I) and re.search(r'[а-яіїєґ]', text, re.I) and not _LEGAL.search(text):
+        return None             # two alphabets in one name: a badly read line
+    if re.match(r'\d{1,2}\s?[xх]?\s\W?[^\W\d_]', text, re.I) and not _FIRM.search(text):
+        return None             # '1 Pecel Komplit': goods with their quantity
     if re.search(r'\s\d+$', text) or re.search(r'\b(?=\w*[^\W\d_])\w*\d\w*\b', text) and not _FIRM.search(text):
         return None             # goods with a price, a scrap with digits inside words
     letters = len(re.findall(r'[^\W\d_]', text))
@@ -477,6 +484,10 @@ def _pick_total(rows, back: bool = False) -> dict:
     for s in sums:
         if len(s['all']) == 2 and table and s['line'] > table[0] and min(s['all']) >= 0 and s['all'][1]:
             made.add(round(sum(s['all']), 2))
+    # Ukrainian receipts print the tax of 20 or 7 % that is inside the total: a pair of such sums is no accident
+    local = _CYRILLIC.search(' '.join(r['text'] for r in rows))
+    of_tax = lambda v: local and v >= 20 and any(e >= 2 and any(_near(e, v * p / (100 + p), 0.006) for p in (20, 7))      # noqa: E731
+                                                 for e, cents, _ in every if cents)
     options = []
     for s in by('grand', 'total'):
         v = s['value']
@@ -491,12 +502,14 @@ def _pick_total(rows, back: bool = False) -> dict:
                 len(last) == 3 and _near(last[0] + last[1], last[2], 0.021) and last[1] > 0):
             proof.append('sum')
         # the same sum twice proves something only under different names
+        if of_tax(v):
+            proof.append('tax')
         if any(o['kind'] != s['kind'] and _near(o['value'], v, 0.001) for o in by('grand', 'total', 'cash')):
             proof.append('repeated')
         elif sum(_near(e, v) and i != s['line'] for e, _, i in every) > 0:
             proof.append('printed')
         inside = table and s['line'] > table[0] and len(s['all']) == 2
-        score = 2.0 * (s['kind'] == 'grand') + 2.5 * ('cash' in proof) + 1.5 * ('sum' in proof) + 1.2 * ('repeated' in proof) \
+        score = 2.0 * (s['kind'] == 'grand') + 2.5 * ('cash' in proof) + 1.5 * ('sum' in proof) + 2.5 * ('tax' in proof) + 1.2 * ('repeated' in proof) \
             + 0.8 * ('printed' in proof) + 0.8 * s['line'] / max(len(rows), 1) - 4 * bool(inside)
         options.append((score, v, proof, s))
     options.sort(key=lambda o: -o[0])
@@ -504,7 +517,7 @@ def _pick_total(rows, back: bool = False) -> dict:
         score, v, proof, s = options[0]
         proof = [p for p in proof if p != 'printed']
         rivals = [o for o in options[1:] if (o[3]['kind'] == 'grand' or set(o[2]) - {'printed'}) and abs(o[1] - v) > 0.1 and (with_cents or abs(o[1] - v) > 100)]
-        if rivals and 'cash' not in proof:
+        if rivals and not {'cash', 'tax'} & set(proof):
             proof = []
         if proof or rivals or not (paid or made):
             later = any(x['line'] > s['line'] for x in by('rounding'))
@@ -518,6 +531,9 @@ def _pick_total(rows, back: bool = False) -> dict:
     for e, cents, i in reversed(every):
         if cents == with_cents and e > 0 and not top and (e in full and e not in nets or e in paid):
             return {'total': e, 'proof': ['sum'], 'sums': sums}
+    for c in by('cash') if not options else ():         # 'СУМА' in tall letters was not read, the payment and its tax were
+        if of_tax(c['value']):
+            return {'total': c['value'], 'proof': ['tax'], 'sums': sums, 'line': c}
     if options:
         return {'total': options[0][1], 'proof': [], 'sums': sums, 'line': options[0][3]}
     return {'sums': sums, 'proof': []}
@@ -554,6 +570,7 @@ def _is_prose(rows) -> bool:
     return sum(len(re.findall(r'[^\W\d_]{3,}', r['text'])) >= 7 for r in rows) >= 6
 
 
+_CYRILLIC = re.compile(r'[а-яіїєґ]{4}', re.I)
 _RATE = re.compile(r'(?<![\d.,])(\d{1,2}(?:[.,]\d{1,2})?)(?:\s?%|(?<=[.,]\d\d)96(?!\d))')
 
 
@@ -641,10 +658,19 @@ def read_fields(words: list[dict], codes: list[dict] = (), order: str = 'auto') 
         rounded = any(_near(gap, abs(s['value']), 0.001) for s in found['sums'] if s['kind'] == 'rounding' and 0 < abs(s['value']) < 1)
         several = len(qr_totals) > 1
         clash = gap > 0.001 and not rounded or several
-        if several:
+        # the print has no total: is the code of this very receipt?
+        same = printed or not from_code.get('cashRegister') or any(_near(v, paid, 0.001) for r in rows for v, cents, _ in _amounts(r['text']) if cents) \
+            or any(re.search(r'(?<!\d)0*' + re.escape(str(from_code[k])) + r'(?!\d)', page) for k in ('number', 'cashRegister') if from_code.get(k)) \
+            or from_code.get('date') and from_code['date'] in [d[0] for d in _dates(rows, order)]
+        if paid and not same and not several:
+            clash = True
+            notes.append(f'total: {paid:.2f} is taken from the QR code, nothing on the page confirms it: check it')
+        elif several:
             said = ', '.join(f'{v:.2f}' for v in sorted(qr_totals))
             notes.append(f'total: QR codes with different sums ({said}): there may be more than one receipt, check it')
             from_code = {} if printed else from_code
+        elif clash and not fields['totalConfirmed'] and any(cents and _near(v, paid, 0.001) for r in rows for v, cents, _ in _amounts(r['text'])):
+            clash = False           # the total was misread in its line, but the same sum stands elsewhere, as the payment
         elif clash and fields['totalConfirmed']:
             # the QR code of another receipt in the picture: nothing it says belongs to this page
             notes.append(f"total: the QR code says {paid:.2f}, the print {printed:.2f}; the print is taken, check it")
@@ -656,7 +682,7 @@ def read_fields(words: list[dict], codes: list[dict] = (), order: str = 'auto') 
         if rounded and printed:         # cash is rounded: the print has the sum that was paid
             from_code.pop('total', None)
         fields.update({k: v for k, v in from_code.items() if k not in ('seller', 'number') or k not in fields
-                       or k == 'seller' and 'iban' in from_code})
+                       or k == 'seller' and 'iban' in from_code or k == 'number' and 'cashRegister' in from_code})
         if from_code.get('date'):
             fields.pop('dateText', None)
             notes = [n for n in notes if not n.startswith('date ')]
@@ -669,7 +695,7 @@ def read_fields(words: list[dict], codes: list[dict] = (), order: str = 'auto') 
     if 'total' not in fields and not from_code \
             and not ('documentType' in fields and {'number', 'date', 'iban', 'sellerTaxId'} & set(fields)):
         return None, []
-    if 'documentType' not in fields and not from_code and not fields.get('totalConfirmed') and _is_prose(rows):
+    if 'documentType' not in fields and not from_code and _is_prose(rows):
         return None, []             # a contract, a report or a book with a table of sums
     if 'total' in fields and not fields['totalConfirmed'] and not any(n.startswith('total') for n in notes):
         notes.append(f"total {fields['total']:.2f} is not confirmed by other numbers of the page: check it")
@@ -696,9 +722,13 @@ def best_fields(readings, codes: list[dict] = (), order: str = 'auto') -> tuple[
     fields, notes = max(results, key=lambda r: (r[0].get('totalConfirmed', False), totals.count(r[0].get('total')),
                                                 -results.index(r)))
     for other, _ in results:        # what this reading has not seen
+        if other.get('seller') and _LEGAL.search(other['seller']) and not _LEGAL.search(fields.get('seller', '')):
+            fields['seller'] = other['seller']
         for k in ('seller', 'sellerTaxId', 'number', 'date', 'time', 'dueDate', 'currency', 'iban', 'documentType'):
             if k in other and k not in fields:
                 fields[k] = other[k]
                 if k == 'date' and 'dateText' in other:
                     fields['dateText'] = other['dateText']
+    if 'cashRegister' in fields and fields.get('currency') == 'UAH' and not _LEGAL.search(fields.get('seller', '')):
+        fields.pop('seller', None)          # a Ukrainian receipt always names a company or a sole trader: this is a scrap
     return fields, notes

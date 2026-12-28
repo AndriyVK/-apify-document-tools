@@ -4,8 +4,10 @@ from __future__ import annotations
 import math
 import os
 import re
+import time
 from typing import Iterator
 
+import cv2
 import numpy as np
 import pypdfium2 as pdfium
 import pytesseract
@@ -26,6 +28,7 @@ Image.MAX_IMAGE_PIXELS = 200_000_000
 PDF_DPI = 300
 MIN_SIDE = 600  # small images are upscaled 2x; upscaling normal-size scans makes results worse
 LOW_CONFIDENCE = 60   # mean confidence of a page worth checking for a wrong turn
+LONG_PAGE = 14        # seconds of work after which a page gets no more readings: they would cost more than it brings
 SURE_TURN = 2         # orientation confidence of Tesseract
 PSM = {'auto': 3, 'single-block': 6, 'single-line': 7, 'sparse': 11}
 # Tesseract's OpenMP threads only fight over the fraction of a core an Actor gets
@@ -127,20 +130,49 @@ def rotation_hint(img: Image.Image, result: dict) -> str | None:
     return f"The page looks rotated by {int(osd['rotate'])} degrees and was read badly: switch on autoRotate."
 
 
-def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[dict], order: str = 'auto') -> tuple[dict | None, list[str]]:
-    """Fields of a receipt or an invoice. The page is read once more as a single block when its total is not confirmed:
-    the automatic layout loses the column of prices of narrow receipts."""
+def even_light(gray: Image.Image) -> Image.Image:
+    """A photo of paper without its shadows and folds: every place is compared with the paper around it."""
+    page = np.asarray(gray.convert('L'))
+    k = max(int(max(page.shape) * 0.02) | 1, 25)
+    paper = cv2.GaussianBlur(cv2.dilate(cv2.medianBlur(page, 5), np.ones((k, k))).astype(np.float32), (0, 0), k / 2)
+    return Image.fromarray((np.clip(page / np.maximum(paper, 1), 0, 1) ** 1.8 * 255).astype(np.uint8))
+
+
+def is_photo(img: Image.Image) -> bool:
+    """Paper lit from one side or lying on a table; a scan has even light (0.93 and more on 60 scans, photos 0.88 and less)."""
+    small = img.convert('L')
+    small.thumbnail((600, 600))
+    paper = cv2.GaussianBlur(cv2.dilate(np.asarray(small), np.ones((15, 15))), (0, 0), 8)
+    dark, light = np.percentile(paper, (5, 95))
+    return bool(dark < 0.9 * light)
+
+
+def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[dict], order: str = 'auto',
+                  started: float | None = None) -> tuple[dict | None, list[str]]:
+    """Fields of a receipt or an invoice. While its total is not confirmed the page is read again: as a single block,
+    because the automatic layout loses the column of prices of narrow receipts, and with even light, larger.
+    `started`: when the work on the page began; the last reading is not worth it on a page that has taken long."""
+    started = started or time.monotonic()
+
+    def read(view, scale):
+        try:
+            data = _tess_data(view, langs, 'single-block')
+        except OcrError:
+            return []           # the first reading is enough: the page must not be lost for its fields
+        return [{'text': t, 'confidence': float(c), 'bbox': [round(v * scale) for v in box]}
+                for t, c, *box in zip(data['text'], data['conf'], data['left'], data['top'], data['width'], data['height'])
+                if t.strip() and float(c) >= 0]
+
     def readings():
         yield words
         prepared = prepare(img)
-        scale = img.width / prepared.width
-        try:
-            data = _tess_data(prepared, langs, 'single-block')
-        except OcrError:
-            return          # the first reading is enough: the page must not be lost for its fields
-        yield [{'text': t, 'confidence': float(c), 'bbox': [round(v * scale) for v in box]}
-               for t, c, *box in zip(data['text'], data['conf'], data['left'], data['top'], data['width'], data['height'])
-               if t.strip() and float(c) >= 0]
+        yield read(prepared, img.width / prepared.width)
+        # a large even scan gains nothing from even light
+        if time.monotonic() - started < LONG_PAGE and (max(img.size) <= 1600 or is_photo(img)):
+            view, scale = even_light(prepared), img.width / prepared.width
+            if max(view.size) <= 2600:
+                view, scale = view.resize((view.width * 2, view.height * 2), Image.LANCZOS), scale / 2
+            yield read(view, scale)
     return best_fields(readings(), codes, order)
 
 

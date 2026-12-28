@@ -5,6 +5,7 @@ import asyncio
 import os
 import re
 import tempfile
+import time
 
 import httpx
 from apify import Actor
@@ -89,6 +90,7 @@ async def main() -> None:
                             rotated = 0
                             if auto_rotate:
                                 img, rotated = await asyncio.to_thread(rotate_upright, img)
+                            started = time.monotonic()
                             res = await asyncio.to_thread(ocr, img, lang, psm, with_words or with_fields,
                                                           code_alphabet=alphabet, layer=make_pdf)
                             if not auto_rotate and (hint := await asyncio.to_thread(rotation_hint, img, res)):
@@ -99,7 +101,7 @@ async def main() -> None:
                             if with_fields:
                                 used = '+'.join(res.get('languagesUsed') or langs)
                                 res['fields'], notes = await asyncio.to_thread(
-                                    read_document, img, used, res['words'], codes, date_order)
+                                    read_document, img, used, res['words'], codes, date_order, started)
                                 if notes:
                                     res.setdefault('warnings', []).extend(notes)
                                 if not with_words:
