@@ -24,6 +24,8 @@ except ImportError:  # HEIC support is optional for local runs
 Image.MAX_IMAGE_PIXELS = 200_000_000
 PDF_DPI = 300
 MIN_SIDE = 600  # small images are upscaled 2x; upscaling normal-size scans makes results worse
+LOW_CONFIDENCE = 60   # mean confidence of a page worth checking for a wrong turn
+SURE_TURN = 2         # orientation confidence of Tesseract
 PSM = {'auto': 3, 'single-block': 6, 'single-line': 7, 'sparse': 11}
 # Tesseract's OpenMP threads only fight over the fraction of a core an Actor gets
 os.environ.setdefault('OMP_THREAD_LIMIT', '1')
@@ -108,6 +110,20 @@ def rotate_upright(img: Image.Image) -> tuple[Image.Image, int]:
         return img, 0  # too little text to detect orientation
     angle = int(osd.get('rotate', 0))
     return (img.rotate(-angle, expand=True) if angle else img), angle
+
+
+def rotation_hint(img: Image.Image, result: dict) -> str | None:
+    """A warning for a page that was read badly because it lies on its side or upside down."""
+    mean = result.get('meanConfidence')
+    if mean is not None and mean >= LOW_CONFIDENCE:
+        return None
+    try:
+        osd = pytesseract.image_to_osd(img, output_type=pytesseract.Output.DICT)
+    except pytesseract.TesseractError:
+        return None
+    if not int(osd.get('rotate', 0)) or float(osd.get('orientation_conf', 0)) < SURE_TURN:
+        return None
+    return f"The page looks rotated by {int(osd['rotate'])} degrees and was read badly: switch on autoRotate."
 
 
 def _tess_data(img: Image.Image, langs: str, psm: str) -> dict:

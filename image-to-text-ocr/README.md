@@ -55,6 +55,7 @@ confidence and position of every line and word.
 | `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `autoRotate` | Detect and fix page orientation before OCR |
 | `searchablePdf` | Also save every source file as a searchable PDF, link in `pdfUrl` |
+| `replaceTextLayer` | For `searchablePdf`: replace the invisible text that a scan already has (old archives often have a bad one) with the new text |
 | `includeLines` / `includeWords` | Return lines / words with confidence and bounding box |
 
 ## Output
@@ -83,7 +84,9 @@ page text with the table as a Markdown table); in `text` the table comes one row
 
 With `searchablePdf` every item has `pdfUrl` - one PDF for the whole source file (all its pages that were read). Pages of a
 PDF stay as they are and only get an invisible text layer; images become pages, a JPEG goes in without recompression.
-Pages turned by `autoRotate` are upright in the PDF, and pages that already have text are left alone. The PDF is stored
+Pages turned by `autoRotate` are upright in the PDF, and pages that already have text are left alone;
+with `replaceTextLayer` an old invisible layer is replaced, visible text never is
+(such a file usually gets bigger). The PDF is stored
 with the run: download it before the run storage expires (7 days on the free Apify plan).
 
 `bbox` is `[x, y, width, height]` in pixels. A file that cannot be downloaded or opened gets an `error` field instead

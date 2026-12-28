@@ -10,7 +10,7 @@ import httpx
 from apify import Actor
 
 from .download import DownloadError, download
-from .ocr import OcrError, detect_kind, iter_pages, ocr, rotate_upright, text_length
+from .ocr import OcrError, detect_kind, iter_pages, ocr, rotate_upright, rotation_hint, text_length
 from .searchable import SearchablePdf
 
 EVENT_IMAGE = 'image'
@@ -54,6 +54,7 @@ async def main() -> None:
         make_pdf = bool(inp.get('searchablePdf', False))
         store = await Actor.open_key_value_store() if make_pdf else None
         auto_rotate = bool(inp.get('autoRotate', False))
+        replace_layer = bool(inp.get('replaceTextLayer', False))
 
         charging = Actor.get_charging_manager()
         ok = failed = done = 0
@@ -73,7 +74,7 @@ async def main() -> None:
                         page_iter = iter_pages(src, kind, pages, left)
                         if make_pdf:
                             stem = os.path.splitext(name or '')[0]
-                            pdf = await asyncio.to_thread(SearchablePdf, src, kind, stem)
+                            pdf = await asyncio.to_thread(SearchablePdf, src, kind, stem, replace_layer)
                             key = f'{idx:04d}-{re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-.")[:60] or "scan"}.pdf'
                             pdf_url = await store.get_public_url(key)
                         while True:
@@ -86,6 +87,8 @@ async def main() -> None:
                                 img, rotated = await asyncio.to_thread(rotate_upright, img)
                             res = await asyncio.to_thread(ocr, img, lang, psm, with_words,
                                                           code_alphabet=alphabet, layer=make_pdf)
+                            if not auto_rotate and (hint := await asyncio.to_thread(rotation_hint, img, res)):
+                                res.setdefault('warnings', []).append(hint)
                             if make_pdf:
                                 own = await asyncio.to_thread(text_length, src, page) if kind == 'pdf' else 0
                                 await asyncio.to_thread(pdf.add, page, img, rotated, res.pop('_layer'), own)
