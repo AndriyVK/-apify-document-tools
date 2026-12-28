@@ -117,6 +117,24 @@ def _fuller(a: str, b: str) -> str:
     return a if len(a) > len(b) and re.sub(r'\W', '', a) == re.sub(r'\W', '', b) else b
 
 
+def _odd_ones(table: list[list[str]]) -> list[tuple[int, int]]:
+    """'KxX002' among 'KX001', 'KX003': a letter read twice or lost, while the rest of the column has the same letters."""
+    out = []
+    for c in range(len(table[0]) if table else 0):
+        cells = {r: m for r in range(1, len(table)) if (m := re.fullmatch(r'([^\W\d_]{1,6})(\W?\d+)', table[r][c].strip()))}
+        if len(cells) < 6:
+            continue
+        letters = [m[1].upper() for m in cells.values()]
+        usual = max(set(letters), key=letters.count)
+        size = len(next(m[2] for m in cells.values() if m[1].upper() == usual))
+        strange = [r for r, m in cells.items() if m[1].upper() != usual and abs(len(m[1]) - len(usual)) == 1 and len(m[2]) == size
+                   and any(m[1].upper()[:i] + m[1].upper()[i + 1:] == usual or usual[:i] + usual[i + 1:] == m[1].upper()
+                           for i in range(max(len(m[1]), len(usual))))]
+        if letters.count(usual) >= 0.75 * len(cells) and strange:
+            out += [(r, c) for r in strange]
+    return out
+
+
 class CodeCheck:
     """What a person should check in the scanned tables of a file: article codes, numbers, rows that may be missing.
     `alphabet` of the codes: auto, latin or cyrillic."""
@@ -131,6 +149,8 @@ class CodeCheck:
 
     def add(self, table: list[list[str]], doubts: list[tuple[int, int]], likely: set[tuple[int, int]]) -> None:
         """Takes the doubtful cells of one table and puts their codes in capitals like the others."""
+        odd = _odd_ones(table)
+        doubts, likely = [*doubts, *odd], {*likely, *odd}
         by_column: dict[int, list[int]] = {}
         for r, c in sorted(set(doubts)):
             table[r][c] = capitals(table[r][c])

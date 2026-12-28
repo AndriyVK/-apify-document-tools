@@ -49,11 +49,14 @@ cell's number format (`1,234.50`).
 | `ocrLanguages` | Languages expected in scans and images |
 | `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `includeTables` | Return tables as JSON rows (header first) |
-| `chunkSize` | Characters per RAG chunk, `0` = no chunks |
+| `chunkSize` | Characters per RAG chunk, `0` = no chunks. A long table is split between rows and every chunk repeats its header row |
 | `maxPagesPerDocument` | Pages beyond the limit are skipped and not charged |
 | `pageRange` | PDF pages to convert, e.g. `1-3, 5, 10-` (page 10 to the end); only these pages are charged |
 | `password` | Password for protected PDFs (stored encrypted, never logged) |
 | `removeHeadersFooters` | Drop running headers, footers and page numbers that repeat on most PDF pages - clean text for RAG |
+| `minConfidence` | Scanned pages with a lower confidence (0-100) get the status `low_confidence`; empty = 60 |
+| `expectedWords` / `absentWords` | Words that must, or must not, be in the result, see [Check in CI](#check-in-ci) |
+| `failOnProblems` | Finish the run as FAILED when the check finds problems, after all results are saved. Off by default |
 
 ## Output
 
@@ -71,7 +74,7 @@ One dataset item per document:
   "metadata": { "title": "Quarterly Supply Report", "author": "..." },
   "markdown": "# Quarterly Supply Report\n\nThe warehouse in Lviv received 1,240 pallets...\n\n| Item | Quantity | Price |\n| --- | --- | --- |\n| Cement | 420 | 96.50 |",
   "tables": [[["Item", "Quantity", "Price"], ["Cement", "420", "96.50"]]],
-  "pages": [{ "page": 1, "source": "text", "characters": 2310 }, { "page": 2, "source": "ocr", "characters": 1650 }],
+  "pages": [{ "page": 1, "source": "text", "characters": 2310, "status": "ok" }, { "page": 2, "source": "ocr", "characters": 1650, "confidence": 93.4, "status": "ok" }],
   "chunks": [{ "index": 0, "heading": "Quarterly Supply Report", "text": "...", "page": 1, "pageEnd": 2 }],
   "warnings": [],
   "seconds": 1.4
@@ -79,10 +82,30 @@ One dataset item per document:
 ```
 
 For PDFs, every chunk has the pages where it begins and ends (`page`, `pageEnd`), so an answer can point to its source.
-`pages` shows how each page was read (`source`: `text`, `ocr` or `blank` for an empty sheet); a page with a picture but almost no text is named in `warnings`.
+`pages` shows how each page was read (`source`: `text`, `ocr` or `blank` for an empty sheet); scanned pages also have `confidence`, 0-100 (`null` when nothing was read), and those below 60 are named in `warnings`; `status` is `ok`, `blank`, `unread` (not blank, but no text came out) or `low_confidence`; a page with a picture but almost no text is named in `warnings`.
 
 A document that cannot be downloaded or read gets an `error` field instead and is **not charged**.
 Markdown longer than 4 million characters is stored in full in the run's key-value store (`markdownKey`).
+
+## Check in CI
+
+Every run saves a record `REPORT` in its key-value store, so a script does not have to look through the pages:
+
+```json
+{
+  "passed": false, "pages": 6, "ok": 5, "blank": 0, "lowConfidence": 0, "unread": 1, "failedFiles": 0,
+  "minConfidence": 80, "problemCount": 1,
+  "problems": [{ "url": "https://example.com/scan.pdf", "page": 4, "status": "unread", "confidence": null, "characters": 0 }]
+}
+```
+
+- Problems are unread pages, pages with low confidence, files with an error, parts that were not processed (a limit of
+  charge or of pages) and wrong words. A blank sheet is not a problem.
+- `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
+  exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
+- `absentWords`: `["Refund"]` - a control that nothing is read where it is not written.
+- With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
+  before that and are charged as usual.
 
 ## Pricing
 

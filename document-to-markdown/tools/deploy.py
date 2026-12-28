@@ -15,10 +15,7 @@ import urllib.request
 API = 'https://api.apify.com/v2'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = ['Dockerfile', '.dockerignore', 'requirements.txt', 'README.md',
-         '.actor/actor.json', '.actor/input_schema.json', '.actor/dataset_schema.json', '.actor/output_schema.json',
-         'src/__init__.py', 'src/__main__.py', 'src/main.py', 'src/convert.py', 'src/codes.py', 'src/columns.py',
-         'src/ruled.py',
-         'src/links.py', 'src/pages.py', 'src/contrast.py']
+         '.actor/actor.json', '.actor/input_schema.json', '.actor/dataset_schema.json', '.actor/output_schema.json'] + sorted(f'src/{f}' for f in os.listdir(os.path.join(ROOT, 'src')) if f.endswith('.py'))
 
 
 def _headers():

@@ -16,7 +16,8 @@ from apify import Actor
 
 from .convert import ConversionError, chunk_markdown, convert, detect_ext, extract_tables
 from .links import direct_url, file_name, google_busy, not_shared
-from .pages import add_pages
+from .pages import add_pages, badly_read, page_status
+from .report import Report, ReportError
 
 EVENT_PAGE = 'page'
 EVENT_OCR_PAGE = 'ocr-page'
@@ -96,6 +97,11 @@ async def main() -> None:
         if not urls:
             await Actor.fail(status_message='Input "sources" is empty: add at least one document URL.')
             return
+        try:
+            report = Report(inp)
+        except ReportError as e:
+            await Actor.fail(status_message=f'Input {e}.')
+            return
         ocr_mode = inp.get('ocrMode', 'auto')
         langs = '+'.join(inp.get('ocrLanguages') or ['eng'])
         max_pages = int(inp.get('maxPagesPerDocument') or 500)
@@ -119,6 +125,8 @@ async def main() -> None:
                 item = {'url': url}
                 if prices and charging.calculate_max_event_charge_count_within_limit(EVENT_PAGE) == 0:
                     Actor.log.warning('Maximum charge per run reached, remaining documents were skipped.')
+                    for rest in urls[idx:]:
+                        report.skipped(rest, 'maximum charge per run reached')
                     break
                 with tempfile.TemporaryDirectory() as tmp:
                     try:
@@ -141,15 +149,30 @@ async def main() -> None:
                         failed += 1
                         item.update(error=str(e) or type(e).__name__)
                         Actor.log.warning(f'{url}: {e}')
+                        report.error(url, item['error'])
                         await Actor.push_data(item)
                         continue
                     except Exception as e:  # noqa: BLE001 - one odd file must not stop the run for the others
                         failed += 1
                         item.update(error=f'the document could not be converted ({type(e).__name__}); it is not charged')
                         Actor.log.exception(f'{url}: unexpected error')
+                        report.error(url, item['error'])
                         await Actor.push_data(item)
                         continue
                 md = res.markdown
+                # formats without pages are one page of text
+                checks = res.checks or [(None, md, None, not md.strip(), False)]
+                states = [page_status(text, conf, blank, content, report.limit) for _, text, conf, blank, content in checks]
+                for (page, text, conf, *_), status in zip(checks, states):
+                    report.page(url, page, status, conf, text)
+                if res.cut:
+                    report.skipped(url, res.cut)
+                report.end_of_file(url, name or '')
+                for page, status in zip(res.pages, states):
+                    page['status'] = status
+                weak = badly_read([{'page': c[0], 'confidence': c[2]} for c in checks], report.limit)
+                if weak:
+                    res.warnings.append(weak)
                 item.update(fileName=name or None, format=ext.lstrip('.'), sourcePages=res.source_pages,
                             textPages=res.page_count, ocrPages=res.ocr_pages, metadata=res.metadata,
                             warnings=res.warnings, characters=len(md))
@@ -158,7 +181,11 @@ async def main() -> None:
                 if include_tables:
                     item['tables'] = extract_tables(md)
                 if chunk_size > 0:
-                    item['chunks'] = add_pages(chunk_markdown(md, chunk_size), md, res.starts)
+                    unsure = []
+                    item['chunks'] = add_pages(chunk_markdown(md, chunk_size, res.starts, res.joined, unsure), md, res.starts)
+                    if unsure:
+                        res.warnings.append('the table at the top of page(s) ' + ', '.join(map(str, unsure[:50])) + ' may go on from '
+                                            'the page before, but its first row does not tell: no header was added to its chunks')
                 if len(md) > MAX_INLINE_MARKDOWN:
                     key = f'markdown-{idx:05d}'
                     await store.set_value(key, md, content_type='text/markdown; charset=utf-8')
@@ -176,4 +203,10 @@ async def main() -> None:
                     await Actor.charge(EVENT_OCR_PAGE, count=res.ocr_pages)
                 ok += 1
                 Actor.log.info(f'{url}: {ext} {res.page_count} text + {res.ocr_pages} OCR pages, {len(md)} chars')
-        await Actor.set_status_message(f'Converted {ok} document(s), failed {failed}.')
+        result = report.result()
+        await Actor.set_value('REPORT', result)
+        message = f'Converted {ok} document(s){report.summary().replace(", ", ", pages: ", 1)}, failed {failed}.'
+        if report.fail and not result['passed']:        # everything is saved: only the state of the run tells CI to stop
+            await Actor.fail(status_message=f'Check not passed, {result["problemCount"]} problem(s), see REPORT. {message}')
+            return
+        await Actor.set_status_message(message)

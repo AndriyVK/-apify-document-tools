@@ -23,8 +23,8 @@ from PIL import Image, ImageFilter, ImageOps
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
-from .contrast import few, is_text, probe, stronger
-from .pages import look, nearly_empty, page_starts
+from .contrast import few, is_text, look, probe, stronger
+from .pages import nearly_empty, page_starts
 from .ruled import is_chart, plain_tables, ruled_tables
 
 PDF_EXT = {'.pdf'}
@@ -66,6 +66,9 @@ class Result:
     warnings: list[str] = field(default_factory=list)
     pages: list[dict] = field(default_factory=list)      # PDF: page number, how it was read, characters
     starts: list[tuple[int, int]] = field(default_factory=list)     # where each page begins in the Markdown
+    joined: dict[int, str] = field(default_factory=dict)    # pages whose first table has the columns of the one before
+    checks: list[tuple] = field(default_factory=list)    # for the report: page, text, confidence, blank, something to read
+    cut: str = ''       # why a part of the document was not converted
 
 
 def detect_ext(path: str, name_hint: str = '', content_type: str = '') -> str:
@@ -182,7 +185,8 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
         if page_range and not wanted:
             raise ConversionError(f'page range "{page_range}" is outside the document ({len(pdf.pages)} pages)')
         if len(wanted) > max_pages:
-            res.warnings.append(f'only the first {max_pages} of {len(wanted)} selected pages were converted')
+            res.cut = f'only the first {max_pages} of {len(wanted)} selected pages were converted'
+            res.warnings.append(res.cut)
             wanted = wanted[:max_pages]
         pages = [pdf.pages[i] for i in wanted]
         if remove_hf:
@@ -193,11 +197,15 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
         pages = [p for p, _, _ in cleaned]
         body_size = _body_font_size(pages)
         parts, ocr_texts, unreadable, texts, check = [], [], [], False, CodeCheck(code_alphabet)
-        page_texts = []
+        page_texts, last_frame = [], None
         doc = None
         for idx, page, (_, sideways, unknown) in zip(wanted, pages, cleaned):
             n = idx + 1
-            text_md = '' if ocr_mode == 'always' else _pdf_page_markdown(page, body_size)
+            frames = {}
+            text_md = '' if ocr_mode == 'always' else _pdf_page_markdown(page, body_size, frames)
+            if same := _same_table(last_frame, frames.get('first')):
+                res.joined[n] = same
+            last_frame = frames.get('last')
             need_ocr = ocr_mode == 'always' or (ocr_mode == 'auto' and (
                 _looks_scanned(page, text_md) or unknown > max(len(page.chars) * 3, MIN_TEXT_CHARS)))
             img, state = None, ''
@@ -209,10 +217,12 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
                 if state == 'blank':       # a blank sheet of a scan: nothing to recognize, not charged as OCR
                     need_ocr, text_md = False, ''
             if page_budget and not page_budget(0 if need_ocr else 1, 1 if need_ocr else 0):
-                res.warnings.append(f'stopped at page {n}: maximum charge per run reached')
+                res.cut = f'stopped at page {n}: maximum charge per run reached'
+                res.warnings.append(res.cut)
                 break
+            seen = {}
             if need_ocr:
-                text_md = own = _ocr_image(img, langs, check, state == 'faint')
+                text_md = own = _ocr_image(img, langs, check, state == 'faint', seen)
                 if remove_hf:
                     ocr_texts.append(len(parts))
                 if state == 'faint' and not own.strip():       # nothing could be read: not charged as OCR
@@ -233,6 +243,9 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
             source = 'ocr' if need_ocr else 'blank' if blank else 'text'
             res.pages.append({'page': n, 'source': source, 'characters': len(own.strip()),
                               'content': need_ocr or img is None and _has_pictures(page)})
+            if need_ocr:
+                res.pages[-1]['confidence'] = seen.get('confidence') if own.strip() else None
+            res.checks.append((n, own, res.pages[-1].get('confidence'), blank, res.pages[-1]['content']))
             texts = not need_ocr
             parts.append(text_md.strip())
         if doc is not None:
@@ -264,6 +277,13 @@ def _hf_key(line: str) -> str:
     return re.sub(r'\d+', '#', re.sub(r'[*_#>`]', '', line)).strip().lower()
 
 
+def _running(lines: list[str]) -> bool:
+    """Lines that differ in digits only are one running header when a single number changes from page to page: 'Page 3 of 10'.
+    Rows of a table that stand at the edges of pages look alike too, but several of their numbers change."""
+    numbers = [re.findall(r'\d+', ln) for ln in lines]
+    return sum(len(set(column)) > 1 for column in zip(*numbers)) <= 1
+
+
 def _crop_headers_footers(pages, band: float = 0.12):
     """Text-layer pages: lines in the top/bottom `band` of the page that repeat on most pages (digits ignored) or are
     bare page numbers are cut off by cropping the page, so the body text below/above them is never touched."""
@@ -275,10 +295,11 @@ def _crop_headers_footers(pages, band: float = 0.12):
             lines = []
         h = float(p.height)
         info.append(([ln for ln in lines if ln['bottom'] <= h * band], [ln for ln in lines if ln['top'] >= h * (1 - band)]))
-    counts: dict[str, int] = {}
+    seen: dict[str, list[str]] = {}
     for top, bottom in info:
-        for k in {_hf_key(ln['text']) for ln in top + bottom}:
-            counts[k] = counts.get(k, 0) + 1
+        for k, text in {_hf_key(ln['text']): ln['text'] for ln in top + bottom}.items():
+            seen.setdefault(k, []).append(text)
+    counts = {k: len(texts) for k, texts in seen.items() if _running(texts)}
     need = max(2, (len(pages) + 1) // 2)
 
     def removable(ln):
@@ -309,11 +330,12 @@ def strip_headers_footers(pages: list[str], edge: int = 2) -> tuple[list[str], i
     split = [[ln for ln in p.split('\n')] for p in pages]
     def edges(lines):
         idx = [i for i, ln in enumerate(lines) if ln.strip()]
-        return idx[:edge] + [i for i in idx[-edge:] if i not in idx[:edge]]
-    counts: dict[str, int] = {}
+        return [i for i in idx[:edge] + [i for i in idx[-edge:] if i not in idx[:edge]] if not lines[i].startswith('|')]   # not a table
+    seen: dict[str, list[str]] = {}
     for lines in split:
-        for k in {_hf_key(lines[i]) for i in edges(lines)}:
-            counts[k] = counts.get(k, 0) + 1
+        for k, text in {_hf_key(lines[i]): lines[i] for i in edges(lines)}.items():
+            seen.setdefault(k, []).append(text)
+    counts = {k: len(texts) for k, texts in seen.items() if _running(texts)}
     need = max(2, (len(pages) + 1) // 2)
     removed, out = 0, []
     for lines in split:
@@ -350,7 +372,32 @@ def _body_font_size(pages) -> float:
     return statistics.median(sizes) if sizes else 10.0
 
 
-def _pdf_page_markdown(page, body_size: float) -> str:
+def _frame(page, table) -> dict | None:
+    """What tells whether two tables on neighbouring pages are one: the borders of the columns and how the first row looks."""
+    try:
+        cells = [[c for c in r.cells if c] for r in table.rows]
+    except Exception:  # noqa: BLE001 - a table found in another way has no cells
+        return None
+    if len(cells) < 2 or not cells[0]:
+        return None
+    x0, x1 = min(c[0] for c in cells[0]), max(c[2] for c in cells[0])
+    top, bottom = min(c[1] for c in cells[0]), max(c[3] for c in cells[0])
+    chars = [c for c in page.chars if x0 <= (c['x0'] + c['x1']) / 2 <= x1 and top <= (c['top'] + c['bottom']) / 2 <= bottom
+             and c['text'].strip()]
+    bold = bool(chars) and sum(bool(BOLD.search(c['fontname'])) for c in chars) > 0.6 * len(chars)
+    return {'edges': sorted({round(v) for r in cells for c in r for v in (c[0], c[2])}), 'bold': bold}
+
+
+def _same_table(before: dict | None, after: dict | None) -> str:
+    """'columns': the same borders of columns on both pages; 'style': also the header of the first page is bold and the first
+    row of the second is not; '' when the borders differ or are not known."""
+    if not before or not after or len(before['edges']) != len(after['edges']) \
+            or any(abs(a - b) > 2 for a, b in zip(before['edges'], after['edges'])):
+        return ''
+    return 'style' if before['bold'] and not after['bold'] else 'columns'
+
+
+def _pdf_page_markdown(page, body_size: float, seen: dict | None = None) -> str:
     """Text regions between tables (top to bottom) with tables rendered as Markdown; two columns are read in turn."""
     try:
         tables = sorted(page.find_tables(TABLE_SETTINGS), key=lambda t: t.bbox[1])
@@ -366,6 +413,8 @@ def _pdf_page_markdown(page, body_size: float) -> str:
             tables = sorted(tables + plain_tables(words, [t.bbox for t in tables]), key=lambda t: t.bbox[1])
     except Exception:  # noqa: BLE001 - an odd page is read as before, line by line
         boxes = [(0, 0, page.width, page.height, False)]
+    if seen is not None and tables and len(boxes) == 1:
+        seen.update(first=_frame(page, tables[0]), last=_frame(page, tables[-1]))
     bold_body = sum(1 for c in page.chars if BOLD.search(c['fontname'])) * 2 > len(page.chars)
     out = []
     for x0, top, x1, bottom, column in boxes:
@@ -445,6 +494,8 @@ def _region_text(page, top, bottom, body_size, x0=0, x1=None, column=False, bold
     bottom = min(bottom, page.height)
     if bottom - top < 1:
         return ''
+    if top > 0 or bottom < page.height:     # a line that touches the border of a table belongs to one side of it only
+        page = page.filter(lambda o: o.get('object_type') != 'char' or top <= (o['top'] + o['bottom']) / 2 < bottom)
     region = page.crop((x0, max(0, top), x1 or page.width, bottom), strict=False)
     lines = region.extract_text_lines(return_chars=True, strip=True, **TEXT_TOL)
     md, para = [], []
@@ -519,16 +570,24 @@ def _cell(c) -> str:
 
 # ---------------------------------------------------------------- OCR
 
-def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None, faint: bool = False) -> str:
-    text = '' if faint else _ocr_once(img, langs, check)
+def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None, faint: bool = False,
+               seen: dict | None = None) -> str:
+    """`seen`: gets 'confidence', the average confidence of the words, 0-100."""
+    text = '' if faint else _ocr_once(img, langs, check, seen)
     if few(text):       # pale print or coloured paper: once more with the marks darkened
         strong = stronger(ImageOps.exif_transpose(img))
         if is_text(_tesseract_data(probe(strong), langs), text):
-            return _ocr_once(strong, langs, check)
+            return _ocr_once(strong, langs, check, seen)
     return text
 
 
-def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None) -> str:
+def _note_confidence(data: dict, seen: dict | None) -> None:
+    confs = [float(c) for t, c in zip(data['text'], data['conf']) if t.strip() and float(c) >= 0]
+    if seen is not None and confs:
+        seen['confidence'] = round(sum(confs) / len(confs), 1)
+
+
+def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None, seen: dict | None = None) -> str:
     img = ImageOps.exif_transpose(img).convert('L')
     grids = []
     try:
@@ -538,8 +597,11 @@ def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None) -> s
     except Exception:  # noqa: BLE001 - table search is an extra: on any failure fall back to plain OCR
         grids = []
     if grids:
-        return _ocr_with_grids(straight, grids, langs, check=check)
+        data = _tesseract_data(straight, langs)
+        _note_confidence(data, seen)
+        return _ocr_with_grids(straight, grids, langs, data, check)
     data = _tesseract_data(img, langs)
+    _note_confidence(data, seen)
     try:
         if _find_borderless(data) or _may_be_sparse(data):   # columns of words without rules: read again on the straightened page
             straight = _deskew(img)
@@ -1467,11 +1529,16 @@ def _convert_image(path, langs, max_pages, code_alphabet='auto') -> Result:
     parts, check = [], CodeCheck(code_alphabet)
     for i in range(min(frames, max_pages)):
         img.seek(i)
-        parts.append(_ocr_image(img.copy(), langs, check))
+        seen, frame = {}, img.copy()
+        parts.append(_ocr_image(frame, langs, check, seen=seen))
         res.ocr_pages += 1
+        read = bool(parts[-1].strip())
+        res.checks.append((i + 1, parts[-1], seen.get('confidence') if read else None,
+                           not read and look(ImageOps.exif_transpose(frame)) == 'blank', True))
     res.warnings += check.warnings()
     if frames > max_pages:
-        res.warnings.append(f'only the first {max_pages} of {frames} frames were converted')
+        res.cut = f'only the first {max_pages} of {frames} frames were converted'
+        res.warnings.append(res.cut)
     res.markdown = '\n\n'.join(p for p in parts if p) + '\n'
     return res
 
@@ -1618,28 +1685,216 @@ def extract_tables(md: str) -> list[list[list[str]]]:
     return tables
 
 
-def _pieces(block: str, size: int):
-    """A block longer than `size` is cut at the end of a line, a sentence or a word, not in the middle of a word."""
-    while len(block) > size:
-        part = block[:size + 1]
+def _text_pieces(text: str, size: int):
+    """Text longer than `size` is cut at the end of a line, a sentence or a word, not in the middle of a word."""
+    size = max(size, 1)
+    while len(text) > size:
+        part = text[:size + 1]
         ends = [part.rfind('\n'), max(part.rfind(e) for e in ('. ', '! ', '? ')) + 1, part.rfind(' ')]
         cut = next((e for e in ends if e > size // 2), 0) or size
-        yield block[:cut].rstrip()
-        block = block[cut:].lstrip()
-    if block:
-        yield block
+        yield text[:cut].rstrip()
+        text = text[cut:].lstrip()
+    if text:
+        yield text
 
 
-def chunk_markdown(md: str, size: int) -> list[dict]:
-    """Split on blank lines into chunks of at most ~size characters, each carrying its nearest heading."""
-    chunks, buf, buf_heading, heading = [], [], '', ''
-    for block in re.split(r'\n\s*\n', md):
-        block = block.strip()
+_TABLE_RULE = re.compile(r'\|(?:\s*:?-+:?\s*\|)+')
+
+
+def _pieces(block: str, size: int, repeat: bool = True):
+    """A block longer than `size` in parts. A table is cut between its rows and every part begins with its header: rows
+    without the names of the columns are numbers without a meaning. A header wider than half a part is not repeated.
+    `repeat`: False when the first row may be data."""
+    lines = block.split('\n')
+    tops = {i for i in range(len(lines) - 1) if lines[i].startswith('|') and _TABLE_RULE.fullmatch(lines[i + 1].strip())}
+    if len(block) <= size or not tops:
+        yield from _text_pieces(block, size)
+        return
+    cur, head, shown, i = [], '', True, 0       # `shown`: the header in `cur` has already been given out with rows
+    while i < len(lines):
+        line = lines[i]
+        if i in tops:
+            top = f'{line}\n{lines[i + 1]}'
+            first = lines[i + 2] if i + 2 < len(lines) and lines[i + 2].startswith('|') else ''
+            if cur and not (cur == [head] and shown) and len('\n'.join([*cur, top, first])) > size:
+                yield '\n'.join(cur)
+                cur = []
+            elif cur == [head]:
+                cur = []
+            head, shown = (top if repeat and len(top) <= size // 2 else ''), False
+            if len(top) > size:
+                yield from _text_pieces(top, size)
+            else:
+                cur.append(top)
+            i += 2
+            continue
+        i += 1
+        if not line.startswith('|'):
+            if cur == [head] and shown:
+                cur = []
+            head = ''
+        start = [head] if head else []
+        if cur and len('\n'.join([*cur, line])) > size and cur != start:
+            yield '\n'.join(cur)
+            cur, shown = start[:], True
+        room = size - len(head) - 1 if head else size
+        if len(line) > room and cur == start:           # one row or one line is longer than a part
+            for part in _text_pieces(line, room):
+                yield '\n'.join([*start, part])
+            shown = True
+            continue
+        cur.append(line)
+    if cur and not (cur == [head] and shown):
+        yield '\n'.join(cur)
+
+
+def _cells(row: str) -> list[str]:
+    return [c.strip() for c in re.split(r'(?<!\\)\|', row.strip()[1:-1])]
+
+
+_PERIOD = re.compile(r'(?:\D{0,12}\b)?(?:19|20)\d\d(?:\s*[-/]\s*(?:19|20)?\d\d)?\s*\D{0,6}|(?:0?[1-9]|1[0-2])[./](?:19|20)\d\d'
+                     r'|(?:Q|H|кв\.?)\s*[1-4]|(?:[1-4]|I{1,3}|IV)\s*(?:-?[ий]+\s*)?(?:кв|квартал|Q|H)\.?', re.I)
+
+
+def _shape(cell: str) -> str:
+    """'number', 'mixed' (a code, a number with a unit), 'word' or '' for an empty cell and a dash."""
+    letters = any(c.isalpha() for c in cell)
+    return ('mixed' if letters else 'number') if any(c.isdigit() for c in cell) else 'word' if letters else ''
+
+
+def _usual(rows: list[list[str]], k: int) -> str:
+    """The shape most cells of a column have, '' when there is no such."""
+    shapes = [s for r in rows if k < len(r) and (s := _shape(r[k]))]
+    top = max(set(shapes), key=shapes.count) if shapes else ''
+    return top if shapes.count(top) >= 0.7 * len(shapes) else ''
+
+
+def _first_row(first: list[str], rows: list[list[str]]) -> str:
+    """What the first row of a table is, compared with other rows: 'header', 'data' or '' when nothing tells. Words over
+    numbers and years over amounts are a header; numbers over numbers and a code over codes are data."""
+    words = periods = same = odd = 0
+    for k, cell in enumerate(first):
+        shape, usual = _shape(cell), _usual(rows, k)
+        if not shape or usual not in ('number', 'mixed'):
+            continue
+        below = [r[k] for r in rows if k < len(r) and r[k]]
+        if shape == 'word':
+            words += 1
+        elif _PERIOD.fullmatch(cell) and sum(bool(_PERIOD.fullmatch(c)) for c in below) < 0.5 * len(below):
+            periods += 1
+        elif shape == usual:
+            same += 1
+        else:
+            odd += 1
+    if (words or periods > 1) and words + periods > same + odd:
+        return 'header'
+    code = _usual(rows, 0) in ('number', 'mixed')
+    if code and _shape(first[0]) != _usual(rows, 0):
+        return ''           # a total, a name of a group
+    others = words + odd + (0 if code and periods == 1 else periods)
+    return 'data' if same and others <= 0.3 * (same + others) else ''
+
+
+def _table_parts(block: str):
+    """(place of the header line, header, rows) of the last table in a block, None when it does not end with a table."""
+    lines = block.split('\n')
+    top = next((k for k in range(len(lines) - 2, -1, -1)
+                if lines[k].startswith('|') and _TABLE_RULE.fullmatch(lines[k + 1].strip())), None)
+    if top is None or not all(ln.startswith('|') for ln in lines[top:]):
+        return None
+    return top, _cells(lines[top]), [_cells(r) for r in lines[top + 2:]]
+
+
+def _goes_on(before: str, after: str) -> bool | None:
+    """Whether the table `after`, first on its page, is the rest of the table `before`: its first row is data like the rows
+    above and below it. False: a table with its own header. None: nothing tells, so no header may be given to its rows."""
+    old, new = _table_parts(before), _table_parts(after)
+    if not old or not new or new[0]:
+        return False
+    head, first, rows, below = old[1], new[1], old[2][-30:], new[2][:30]
+    if len(head) != len(first) or head == first or not rows:
+        return False
+    if _shape(first[0]) == 'word' and first[0].lower() == head[0].lower():
+        return False
+    above, own = _first_row(first, rows), _first_row(first, below) if below else ''
+    if own == 'header' or above == 'header' and not below:
+        return False
+    pairs = [(x, y) for k in range(len(head)) if (x := _usual(rows, k)) and (y := _usual(below, k))]
+    alike = sum(x == y for x, y in pairs) >= 0.7 * len(pairs) and (not pairs or _usual(rows, 0) == _usual(below, 0))
+    if above == 'data' and (own == 'data' or not below) and alike and _first_row(head, rows) != 'data':
+        return True
+    return None
+
+
+def _edge_lines(md: str, starts) -> set[str]:
+    """Running headers and footers left in the text: lines at the edges of pages that repeat on other pages."""
+    at = [md.rfind('\n', 0, place) + 1 for place, _ in starts] + [len(md)]
+    seen: dict[str, list[str]] = {}
+    for a, b in zip(at, at[1:]):
+        lines = [ln.strip() for ln in md[a:b].split('\n') if ln.strip()]
+        edges = {}
+        for side in (lines[:3], lines[::-1][:3]):
+            for ln in side:
+                if ln.startswith('|'):
+                    break
+                edges[_hf_key(ln)] = ln
+        for k, ln in edges.items():
+            seen.setdefault(k, []).append(ln)
+    return {k for k, texts in seen.items() if len(texts) > 1 and _running(texts)}
+
+
+def _blocks(md: str, starts=(), joined=None, unsure: list | None = None) -> list[tuple[str, bool]]:
+    """Blocks between blank lines: (text, whether the header of its table may be repeated). A table that goes on on the next page
+    of a PDF gets the header of its beginning; a running header or footer may stand between the two. `unsure`: gets the pages
+    where nothing tells whether the first row is a header."""
+    places, edges = list(starts[1:]), _edge_lines(md, starts) if len(starts) > 1 else set()
+    out: list[tuple[str, bool]] = []
+    last, end = None, 0         # the table that may go on: its place in `out`, where it ends in the text
+    for m in re.finditer(r'(?:(?!\n\s*\n).)+', md, re.S):
+        block = m[0].strip()
         if not block:
             continue
+        begin = m.start() + len(m[0]) - len(m[0].lstrip())
+        may, table = True, _table_parts(block) if starts else None
+        if table and not table[0]:
+            own = _first_row(table[1], table[2][:30])
+            may = own != 'data'
+            page = next((n for p, n in places if end <= p <= begin + 6), None) if last is not None else None
+            if page is not None:
+                before, known = out[last]
+                rest = _goes_on(before, block)
+                same = (joined or {}).get(page)
+                # the same borders of columns: a total or a group name above numbers; words only when the header looked different
+                if rest is None and (same == 'style' or same and any(_shape(c) in ('number', 'mixed') for c in table[1])):
+                    rest = True
+                if rest:
+                    first, rule, *more = block.split('\n')
+                    if last == len(out) - 1:
+                        out[-1], end = ('\n'.join([before, first, *more]), known), m.end()
+                        continue
+                    if known:
+                        head = before.split('\n')[_table_parts(before)[0]]
+                        block, may = '\n'.join([head, rule, first, *more]), True
+                elif rest is None:
+                    may = False
+                    if unsure is not None:
+                        unsure.append(page)
+        out.append((block, may))
+        if table:
+            last, end = len(out) - 1, m.end()
+        elif last is not None and not all(_hf_key(ln) in edges or _PAGE_NO.match(ln.strip()) for ln in block.split('\n')):
+            last = None
+    return out
+
+
+def chunk_markdown(md: str, size: int, starts=(), joined=None, unsure: list | None = None) -> list[dict]:
+    """Split on blank lines into chunks of at most ~size characters, each carrying its nearest heading. `starts`: where the
+    pages of a PDF begin, as `page_starts` gives them."""
+    chunks, buf, buf_heading, heading = [], [], '', ''
+    for block, may in _blocks(md, starts, joined, unsure):
         if block.startswith('#'):
             heading = block.lstrip('#').strip().split('\n')[0]
-        for piece in _pieces(block, size):
+        for piece in _pieces(block, size, may):
             if buf and len('\n\n'.join(buf + [piece])) > size:
                 chunks.append({'heading': buf_heading, 'text': '\n\n'.join(buf)})
                 buf = []
