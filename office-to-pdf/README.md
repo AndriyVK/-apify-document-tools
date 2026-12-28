@@ -17,7 +17,7 @@ Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, HTML and images, modern an
 |---|---|---|
 | **Archival PDF/A-2b** | One switch - for courts, tax portals, e-invoicing and long-term archives | Usually plain PDF only |
 | **Legacy files** | DOC, XLS, PPT, RTF and OpenDocument convert as well as DOCX/XLSX/PPTX | Modern formats only, or none at all |
-| **Price** | **$10 per 1,000 documents**, any number of pages | Online converters: subscriptions or per-page fees; most Store PDF tools only render HTML/URLs ($5-25 per 1,000) |
+| **Price** | **from $8 per 1,000 documents** ($8.80 on Bronze, $10 on the free plan), any number of pages | Online converters: subscriptions or per-page fees; most Store PDF tools only render HTML/URLs ($5-25 per 1,000) |
 | **Batch + merge** | Hundreds of files per run, optional single merged PDF, links for every file | Often one file at a time |
 | **Privacy** | LibreOffice runs inside the Actor; files are not sent to a third-party conversion API | Many converters upload your files to an external service |
 
@@ -66,7 +66,7 @@ Pay per event:
 
 | Event | Price | What counts |
 |---|---|---|
-| `document` | **$10 per 1,000** | one successfully converted document (any number of pages) |
+| `document` | **$8.80 per 1,000** ($10 on the free plan, $8.40 on Silver, $8 on Gold and higher) | one successfully converted document (any number of pages) |
 
 Plus a start fee of $0.002 per run ($0.001 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. Merging is free. The run converts only as many documents as fit
 under your maximum charge per run.

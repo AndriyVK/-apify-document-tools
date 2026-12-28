@@ -15,7 +15,7 @@ in bulk, with a download link for every file.
 
 | | This Actor | Typical alternatives in the Apify Store (Oct 2026) |
 |---|---|---|
-| **Price** | **$2 per 1,000 images or pages** | $2-10 per 1,000, often plus a per-file fee |
+| **Price** | **from $2 per 1,000 images or pages** ($2.20 on Bronze, $2.50 on the free plan) | $2-10 per 1,000, often plus a per-file fee |
 | **Both directions** | PDF → images **and** images → PDF in one Actor, plus image format conversion | Often one direction per tool |
 | **iPhone HEIC** | HEIC/HEIF → JPG/PNG/WebP/PDF | Rarely supported |
 | **Control** | DPI 36-600, page ranges (`1-3,5,8-`), quality, max width, merge, ZIP | Often fixed settings |
@@ -68,7 +68,7 @@ A file that cannot be downloaded or opened gets an `error` field instead and is 
 
 | Event | Price | What counts |
 |---|---|---|
-| `page` | **$2 per 1,000** | one produced image (a rendered PDF page or a converted image frame), or one PDF made from an image |
+| `page` | **$2.20 per 1,000** ($2.50 on the free plan, $2.10 on Silver, $2 on Gold and higher) | one produced image (a rendered PDF page or a converted image frame), or one PDF made from an image |
 
 Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. Merging and ZIP are free. The run stops before it would exceed
 your maximum charge per run.

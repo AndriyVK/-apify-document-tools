@@ -112,8 +112,8 @@ A document that cannot be downloaded or read gets an `error` field instead and i
 
 | Event | Price | What counts |
 |---|---|---|
-| `audio-minute` | **$10 per 1,000** (1 cent a minute, $0.60 per hour) | one started minute of audio with a `medium` or `low` voice |
-| `hq-audio-minute` | **$40 per 1,000** (4 cents a minute, $2.40 per hour) | one started minute of audio with a `high` voice (needs ~7× more computing) |
+| `audio-minute` | **$8.80 per 1,000** ($10 on the free plan, $8.40 on Silver, $8 on Gold and higher); about $0.53 per hour | one started minute of audio with a `medium` or `low` voice |
+| `hq-audio-minute` | **$45 per 1,000** ($50 on the free plan, $42 on Silver, $40 on Gold and higher); $2.70 per hour | one started minute of audio with a `high` voice (needs ~7× more computing) |
 
 Plus a start fee of $0.006 per run ($0.0015 per GB of run memory, 4 GB by default), so that a run without results covers its platform cost. Subtitles are free. The run stops before it would exceed your
 maximum charge per run.

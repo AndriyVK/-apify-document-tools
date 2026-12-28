@@ -20,7 +20,7 @@ with a download link for each file.
 | **PDF** | Web pages **and your own raw HTML** (invoices, reports) to PDF - A4/Letter, margins, print or screen styles | Often screenshot only, or a separate PDF tool |
 | **Clean captures** | Cookie banners hidden, lazy images loaded, custom CSS, element screenshots | Banners and empty placeholders in the shot |
 | **Safety** | Requests to private networks blocked | - |
-| **Price** | **$4 per 1,000** captures | $0.83-20 per 1,000 |
+| **Price** | **from $4 per 1,000** captures ($4.50 on Bronze, $5 on the free plan) | $0.83-20 per 1,000 |
 
 ## Input
 
@@ -86,7 +86,7 @@ does not load at all gets an `error` field instead and is **not charged**.
 
 | Event | Price | What counts |
 |---|---|---|
-| `screenshot` | **$4 per 1,000** | one screenshot or PDF |
+| `screenshot` | **$4.50 per 1,000** ($5 on the free plan, $4.20 on Silver, $4 on Gold and higher) | one screenshot or PDF |
 
 Plus a start fee of $0.005 per run ($0.0025 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
