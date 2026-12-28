@@ -57,7 +57,9 @@ def main():
         act = call('POST', '/acts', {'name': meta['name'], 'isPublic': False, 'versions': [ver], **props})
         print(f"created {me['username']}/{meta['name']} ({act['id']})")
     else:
-        call('PUT', f"/acts/{act['id']}", props)
+        # The public title and description change at once, so only with --props and the owner's consent
+        if '--props' in sys.argv:
+            call('PUT', f"/acts/{act['id']}", props)
         call('PUT', f"/acts/{act['id']}/versions/{version}", ver)
         print(f"updated {me['username']}/{meta['name']} ({act['id']}) version {version}")
     if '--no-build' in sys.argv:

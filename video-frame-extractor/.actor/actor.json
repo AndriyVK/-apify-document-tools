@@ -1,8 +1,8 @@
 {
     "actorSpecification": 1,
     "name": "video-frame-extractor",
-    "title": "Video Frame Extractor: TikTok & MP4 to Images, Keyframes",
-    "description": "Frame extraction from TikTok, Facebook, Google Drive links and video files (MP4, MOV, WebM): video to images (JPG, PNG, WebP), video thumbnails - N evenly spaced, every N seconds, exact timestamps, scene detection or keyframes. Timecodes and a free contact sheet. Ready for AI vision.",
+    "title": "Video Frame Extractor: Extract Frames, Keyframes, TikTok, MP4",
+    "description": "Frame extraction from video: extract frames from TikTok, Facebook, Google Drive links and files (MP4, MOV, WebM). Video to images (JPG, PNG, WebP) in five modes: every N seconds, evenly spaced, exact timestamps, scene detection, keyframes. Video thumbnails, timecodes, contact sheet for AI vision.",
     "version": "0.1",
     "buildTag": "latest",
     "input": "./input_schema.json",
