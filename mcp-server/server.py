@@ -69,7 +69,7 @@ async def convert_document_to_markdown(urls: list[str], ocr_languages: list[str]
 
 @mcp.tool(description='Convert Word, Excel, PowerPoint, OpenDocument, RTF, HTML and images to PDF, or to archival '
                       'PDF/A-2b with pdf_a=true; merge_into_one also returns a single merged PDF. Returns download links. '
-                      'Price: $10 per 1,000 documents.')
+                      'Price: from $8 per 1,000 documents.')
 async def convert_office_to_pdf(urls: list[str], pdf_a: bool = False, merge_into_one: bool = False,
                                 max_charge_usd: float = 1.0) -> list[dict]:
     return await _run_actor('ai_admin/office-to-pdf',
@@ -78,7 +78,7 @@ async def convert_office_to_pdf(urls: list[str], pdf_a: bool = False, merge_into
 
 @mcp.tool(description='Render PDF pages to png/jpg/webp/tiff (dpi, pages like "1-3,5"), convert images between '
                       'formats incl. iPhone HEIC, or turn images into PDF (output_format="pdf"). Returns download links. '
-                      'Price: $2 per 1,000 produced images or pages.')
+                      'Price: from $2 per 1,000 produced images or pages.')
 async def convert_pdf_or_images(urls: list[str], output_format: str = 'png', dpi: int = 150, pages: str = '',
                                 max_width: int = 0, max_charge_usd: float = 1.0) -> list[dict]:
     return await _run_actor('ai_admin/pdf-image-converter',
@@ -107,7 +107,7 @@ async def transcribe_audio(urls: list[str] | None = None, language: str = '', vo
 
 @mcp.tool(description='OCR: extract text from images (PNG, JPG, WebP, TIFF, HEIC) and scanned PDF pages; returns text '
                       'per page plus lines with confidence and bounding boxes. languages: Tesseract codes, e.g. '
-                      '["eng", "ukr"]; pages like "1-3". Price: $4 per 1,000 images or pages.')
+                      '["eng", "ukr"]; pages like "1-3". Price: from $4 per 1,000 images or pages.')
 async def ocr_images(urls: list[str], languages: list[str] | None = None, pages: str = '', auto_rotate: bool = False,
                      max_charge_usd: float = 1.0) -> list[dict]:
     return await _run_actor('ai_admin/image-to-text-ocr',
@@ -118,7 +118,7 @@ async def ocr_images(urls: list[str], languages: list[str] | None = None, pages:
 @mcp.tool(description='Text to speech: turn text, or the text of PDF/DOCX/HTML files (urls), into natural neural speech '
                       '(MP3/WAV/OGG) with SRT subtitles; 37 voices in 23 languages incl. 3 Ukrainian, e.g. '
                       '"uk_UA-tetiana-high", "en_US-john-medium", "de_DE-thorsten-high". Returns download links. '
-                      'Price: $10 per 1,000 audio minutes ($40 for high-quality voices).')
+                      'Price: from $8 per 1,000 audio minutes (from $40 for high-quality voices).')
 async def text_to_speech(text: str = '', urls: list[str] | None = None, voice: str = 'en_US-john-medium',
                          speed: float = 1.0, audio_format: str = 'mp3', subtitles: bool = True,
                          max_charge_usd: float = 1.0) -> list[dict]:
@@ -129,7 +129,7 @@ async def text_to_speech(text: str = '', urls: list[str] | None = None, voice: s
 
 @mcp.tool(description='Screenshot web pages (full page, desktop/tablet/mobile, png/jpeg/webp) or save them as PDF '
                       '(image_format="pdf"); html renders your own HTML instead of urls; selector captures one element. '
-                      'Cookie banners are hidden. Returns download links. Price: $4 per 1,000 pages.')
+                      'Cookie banners are hidden. Returns download links. Price: from $4 per 1,000 pages.')
 async def screenshot_website(urls: list[str] | None = None, html: str = '', image_format: str = 'png',
                              device: str = 'desktop', full_page: bool = True, selector: str = '',
                              max_charge_usd: float = 1.0) -> list[dict]:
