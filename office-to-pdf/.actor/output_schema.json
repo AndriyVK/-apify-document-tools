@@ -6,7 +6,7 @@
         "documents": {
             "type": "string",
             "title": "Converted documents",
-            "description": "Dataset items: url, format, pdfUrl, pages, bytes, pdfA or error for every input URL.",
+            "description": "Dataset items: url, format, pdfUrl, pages, bytes, pdfA, warnings or error for every input URL.",
             "template": "{{links.apiDefaultDatasetUrl}}/items"
         },
         "files": {

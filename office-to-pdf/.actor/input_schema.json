@@ -17,6 +17,12 @@
             "description": "Produce PDF/A-2b files for long-term archiving and e-filing portals that require PDF/A.",
             "default": false
         },
+        "showChanges": {
+            "title": "Show tracked changes",
+            "type": "boolean",
+            "description": "Word and OpenDocument files with tracked changes: off - the PDF shows the final text (insertions kept, deletions left out); on - insertions and deletions are printed in colour. Either way such a file gets a note in warnings.",
+            "default": false
+        },
         "mergeIntoOne": {
             "title": "Also merge into one PDF",
             "type": "boolean",

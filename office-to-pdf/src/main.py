@@ -38,6 +38,7 @@ async def main() -> None:
             await Actor.fail(status_message='Input "sources" is empty: add at least one document URL.')
             return
         pdfa = bool(inp.get('pdfA', False))
+        show_changes = bool(inp.get('showChanges', False))
         merge_all = bool(inp.get('mergeIntoOne', False))
 
         charging = Actor.get_charging_manager()
@@ -68,8 +69,9 @@ async def main() -> None:
                     os.rename(raw, path)
                     jobs.append({'url': url, 'fileName': name or None, 'format': ext.lstrip('.'), 'path': path})
 
+            notes: dict[str, list[str]] = {}
             results = await asyncio.to_thread(convert_all, [(j['path'], '.' + j['format']) for j in jobs], outdir,
-                                              pdfa=pdfa)
+                                              pdfa=pdfa, show_changes=show_changes, notes=notes)
             converted = []
             for j in jobs:
                 res = results[j['path']]
@@ -82,7 +84,7 @@ async def main() -> None:
                 with open(res, 'rb') as f:
                     await store.set_value(key, f.read(), content_type='application/pdf')
                 item.update(pdfKey=key, pdfUrl=await store.get_public_url(key), pages=pdf_pages(res),
-                            bytes=os.path.getsize(res), pdfA=pdfa)
+                            bytes=os.path.getsize(res), pdfA=pdfa, warnings=notes.get(j['path'], []))
                 await Actor.push_data(item)
                 # Charge after the PDF is saved and listed
                 await Actor.charge(EVENT_DOCUMENT)

@@ -7,8 +7,15 @@ Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, HTML and images, modern an
 - **Share links work as they are:** Google Drive, Google Docs, Sheets and Slides, Dropbox and GitHub links from the "Copy link" button (access
   "Anyone with the link") - no need to build a direct download URL.
 - **PDF/A for archives and e-filing.** One switch produces PDF/A-2b, the format courts, tax portals and archives ask for.
+  Comments of reviewers never get into the PDF. Sound and video of a presentation, which PDF/A does not allow, are left out, and `warnings`
+  says so.
 - **Faithful layout.** LibreOffice with metric-compatible fonts (Calibri, Cambria, Arial, Times New Roman, Courier
   equivalents) keeps line and page breaks; Cyrillic, Greek and most Latin scripts are covered.
+- **Aptos and other fonts that are not free.** Aptos (the default font of new Word files), Segoe UI, Trebuchet, Tahoma, Garamond, Book
+  Antiqua and others print in the installed font closest to them in width. The choice was checked on 101 real Word files by the page count
+  Word itself had saved in them.
+- **Tracked changes do not spoil the page.** A Word file with revisions still in it prints as its final text: insertions kept, deletions
+  left out. `showChanges` prints them in colour instead, and `warnings` tells you which files had them.
 - **Batch and merge.** Convert hundreds of files in one run and optionally get them merged into a single PDF.
 
 ## Why this Actor
@@ -30,6 +37,7 @@ Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, HTML and images, modern an
     { "url": "https://example.com/price-list.xlsx" }
   ],
   "pdfA": false,
+  "showChanges": false,
   "mergeIntoOne": true
 }
 ```
@@ -38,6 +46,7 @@ Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, HTML and images, modern an
 |---|---|
 | `sources` | File URLs. Files in your own Apify key-value store work too: set the store's access to "Anyone with ID can read" and use `https://api.apify.com/v2/key-value-stores/<store ID>/records/<key>` (the Actor runs with limited permissions and does not use your token). |
 | `pdfA` | Produce PDF/A-2b instead of plain PDF |
+| `showChanges` | Word and OpenDocument files with tracked changes: off (default) - the PDF shows the final text; on - insertions and deletions are printed in colour |
 | `mergeIntoOne` | Also return `merged.pdf` with all converted documents in input order (no extra charge) |
 
 ## Output
@@ -53,9 +62,13 @@ One dataset item per document:
   "pdfKey": "0001-contract.pdf",
   "pages": 4,
   "bytes": 58211,
-  "pdfA": false
+  "pdfA": false,
+  "warnings": []
 }
 ```
+
+`warnings` names what is worth a look in the source file: tracked changes, sound or video left out of PDF/A, or a field linked to a document property when the text saved
+on the page and the property differ (both values are given).
 
 The PDFs are stored in the run's key-value store; `pdfUrl` is a ready download link. A document that cannot be
 downloaded or opened (damaged, password-protected, wrong extension) gets an `error` field instead and is **not charged**.
@@ -101,7 +114,8 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 ## Limits
 
 - Password-protected files are not supported. Maximum download size is 200 MB per file.
-- Fonts that are not installed are replaced by metric-compatible ones; exotic fonts may change the look slightly.
+- Fonts that are not installed are replaced by the closest installed ones: the look changes slightly, and a long document may come out a page
+  shorter or longer than in Word.
 - Multi-page TIFF images may be converted to their first page only.
 - Macros are not executed (LibreOffice default macro security).
 

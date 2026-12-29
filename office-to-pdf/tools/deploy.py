@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Everything the build needs: Docker files, README, Actor definition and Python sources
 FILES = sorted(['Dockerfile', '.dockerignore', 'requirements.txt', 'README.md']
                + [f'.actor/{f}' for f in os.listdir(os.path.join(ROOT, '.actor')) if f.endswith('.json')]
+               + [f'fonts/{f}' for f in os.listdir(os.path.join(ROOT, 'fonts'))]
                + [f'src/{f}' for f in os.listdir(os.path.join(ROOT, 'src')) if f.endswith('.py')])
 
 

@@ -1,11 +1,16 @@
 """Office/HTML/image -> PDF with LibreOffice, one soffice call per document family."""
 from __future__ import annotations
 
+import mmap
 import os
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 
+from .changes import HIDDEN, may_have_changes, settle_docx, settle_odt
 from .docx_rows import free_rows
 
 # Family -> LibreOffice PDF export filter
@@ -30,6 +35,12 @@ BY_CONTENT_TYPE = {
     'text/html': '.html', 'text/plain': '.txt', 'text/csv': '.csv', 'image/png': '.png', 'image/jpeg': '.jpg',
     'image/tiff': '.tiff', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg',
 }
+
+PER_FILE = 180      # seconds without a new file after which LibreOffice is stopped
+SLOW = 'conversion timed out (file too large or damaged)'
+MEDIA = 'sound or video of the presentation was left out: PDF/A does not allow it'
+MEDIA_LEFT = 'sound or video may be left inside: check this file before you archive it as PDF/A'
+UNREADABLE = 'LibreOffice could not open this file (damaged, password-protected or not the stated format)'
 
 
 class ConversionError(Exception):
@@ -78,68 +89,180 @@ def check_signature(path: str, ext: str) -> None:
 
 def _filter(family: str, pdfa: bool) -> str:
     name = FAMILIES[family][0]
-    if pdfa:  # PDF/A-2b
-        return f'pdf:{name}:{{"SelectPdfVersion":{{"type":"long","value":"2"}}}}'
+    if pdfa:  # PDF/A-2b; without ExportNotes=false the comments of reviewers get into the file, and it is not valid PDF/A
+        return f'pdf:{name}:{{"SelectPdfVersion":{{"type":"long","value":"2"}},"ExportNotes":{{"type":"boolean","value":"false"}}}}'
     return f'pdf:{name}'
 
 
-def _soffice(paths: list[str], family: str, outdir: str, pdfa: bool, timeout: int) -> None:
+def _made(path: str, outdir: str, suffix: str = '.pdf') -> bool:
+    out = _out(path, outdir, suffix)
+    return os.path.exists(out) and os.path.getsize(out) > 0
+
+
+def _soffice(paths: list[str], target: str, outdir: str, per_file: float = PER_FILE) -> bool:
+    """One LibreOffice for all the paths, in their order. True when it was stopped because one file took longer than `per_file` seconds."""
     soffice = shutil.which('soffice') or shutil.which('libreoffice')
     if not soffice:
         raise ConversionError('LibreOffice is not available')
+    suffix = '.' + target.split(':')[0]
     profile = tempfile.mkdtemp(prefix='lo-profile-')
+    process = subprocess.Popen([soffice, f'-env:UserInstallation=file://{profile}', '--headless', '--norestore',
+                                '--convert-to', target, '--outdir', outdir, *paths],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        subprocess.run([soffice, f'-env:UserInstallation=file://{profile}', '--headless', '--norestore',
-                        '--convert-to', _filter(family, pdfa), '--outdir', outdir, *paths],
-                       capture_output=True, timeout=timeout)
+        ready, since = 0, time.monotonic()
+        while True:
+            try:
+                process.wait(timeout=1)
+                return False
+            except subprocess.TimeoutExpired:
+                now = sum(_made(p, outdir, suffix) for p in paths)
+                if now != ready:
+                    ready, since = now, time.monotonic()
+                elif time.monotonic() - since > per_file:
+                    return True
     finally:
+        try:        # soffice is a script: the program itself is its child, and all of them must go
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
         shutil.rmtree(profile, ignore_errors=True)
 
 
-def _prepare(path: str, ext: str) -> None:
-    """Table rows LibreOffice would leave empty are freed before the conversion. On any trouble the file stays as it is."""
-    if ext not in ('.docx', '.docm', '.dotx'):
-        return
+def _run(paths: list[str], target: str, outdir: str) -> dict[str, ConversionError]:
+    """Converts all the paths; one that crashes or hangs LibreOffice does not take the others with it. Returns path -> error."""
+    suffix = '.' + target.split(':')[0]
+    errors: dict[str, ConversionError] = {}
+
+    def alone(path: str) -> None:
+        slow = _soffice([path], target, outdir)
+        if not _made(path, outdir, suffix):
+            errors[path] = ConversionError(SLOW if slow else UNREADABLE)
+
+    todo = list(paths)
+    while todo:
+        slow = _soffice(todo, target, outdir)
+        last = max((i for i, p in enumerate(todo) if _made(p, outdir, suffix)), default=-1)
+        for p in todo[:max(last, 0)]:       # passed over while the others were converted
+            if not _made(p, outdir, suffix):
+                alone(p)
+        if last + 1 == len(todo):
+            break
+        suspect, todo = todo[last + 1], todo[last + 2:]     # LibreOffice stopped here
+        if slow:
+            errors[suspect] = ConversionError(SLOW)
+        else:
+            alone(suspect)
+    return errors
+
+
+def _prepare(path: str, ext: str, show: bool = False) -> list[str]:
+    """Places LibreOffice would print wrong are corrected before the conversion. On any trouble the file stays as it is."""
+    warnings: list[str] = []
+    steps = {'.docx': (free_rows, settle_docx), '.odt': (settle_odt,), '.ott': (settle_odt,)}
     copy = path + '.fixed'
-    try:
-        if free_rows(path, copy):
-            os.replace(copy, path)
-    except Exception:  # noqa: BLE001 - an odd file is converted as before
-        pass
-    finally:
-        if os.path.exists(copy):
-            os.remove(copy)
-
-
-def convert_all(inputs: list[tuple[str, str]], outdir: str, *, pdfa: bool = False) -> dict[str, str | ConversionError]:
-    """inputs: (path, ext) with unique base names. Returns path -> output PDF path or ConversionError."""
-    results: dict[str, str | ConversionError] = {}
-    groups: dict[str, list[str]] = {}
-    for path, ext in inputs:
-        _prepare(path, ext)
-        groups.setdefault(EXT_FAMILY[ext], []).append(path)
-    for family, paths in groups.items():
+    for step in steps.get('.docx' if ext in ('.docm', '.dotx') else ext, ()):
         try:
-            _soffice(paths, family, outdir, pdfa, timeout=60 + 20 * len(paths))
-        except subprocess.TimeoutExpired:
-            # One slow or broken file must not sink the batch: retry one by one
-            for p in paths:
-                if not os.path.exists(_out(p, outdir)):
-                    try:
-                        _soffice([p], family, outdir, pdfa, timeout=180)
-                    except subprocess.TimeoutExpired:
-                        results[p] = ConversionError('conversion timed out (file too large or damaged)')
-        for p in paths:
-            if p in results:
-                continue
-            out = _out(p, outdir)
-            results[p] = out if os.path.exists(out) and os.path.getsize(out) > 0 else ConversionError(
-                'LibreOffice could not open this file (damaged, password-protected or not the stated format)')
+            if step is free_rows:
+                done = step(path, copy)
+            else:
+                done, found = step(path, copy, show)
+                warnings += found
+            if done:
+                os.replace(copy, path)
+        except Exception:  # noqa: BLE001 - an odd file is converted as before
+            pass
+        finally:
+            if os.path.exists(copy):
+                os.remove(copy)
+    return warnings
+
+
+def _older(inputs: list[tuple[str, str]], workdir: str, show: bool, notes: dict[str, list[str]]) -> dict[str, str]:
+    """DOC and RTF with tracked changes go through OpenDocument, where the changes can be hidden. path -> file to print instead."""
+    def suspicious(path: str, ext: str) -> bool:
+        try:
+            return may_have_changes(path, ext)
+        except Exception:  # noqa: BLE001 - an odd file is converted as before
+            return False
+    paths = [p for p, ext in inputs if suspicious(p, ext)]
+    if not paths:
+        return {}
+    _run(paths, 'odt', workdir)
+    out = {}
+    for p in paths:
+        odt = _out(p, workdir, '.odt')
+        if _made(p, workdir, '.odt'):
+            notes[p] = _prepare(odt, '.odt', show)
+            if HIDDEN in notes[p]:
+                out[p] = odt
+    return out
+
+
+def convert_all(inputs: list[tuple[str, str]], outdir: str, *, pdfa: bool = False, show_changes: bool = False,
+                notes: dict[str, list[str]] | None = None) -> dict[str, str | ConversionError]:
+    """inputs: (path, ext) with unique base names. Returns path -> output PDF path or ConversionError; notes gets path -> warnings."""
+    notes = {} if notes is None else notes
+    with tempfile.TemporaryDirectory() as workdir:
+        for path, ext in inputs:
+            notes[path] = _prepare(path, ext, show_changes)
+        results = _convert(inputs, _older(inputs, workdir, show_changes, notes), outdir, pdfa)
+    for path, result in results.items() if pdfa else ():
+        try:
+            if isinstance(result, str) and drop_media(result):
+                notes[path].append(MEDIA)
+        except Exception:  # noqa: BLE001 - the PDF itself is ready
+            notes[path].append(MEDIA_LEFT)
     return results
 
 
-def _out(path: str, outdir: str) -> str:
-    return os.path.join(outdir, os.path.splitext(os.path.basename(path))[0] + '.pdf')
+def _convert(inputs: list[tuple[str, str]], instead: dict[str, str], outdir: str, pdfa: bool) -> dict[str, str | ConversionError]:
+    results: dict[str, str | ConversionError] = {}
+    groups: dict[str, list[str]] = {}
+    for path, ext in inputs:
+        groups.setdefault(EXT_FAMILY[ext], []).append(path)
+    for family, paths in groups.items():
+        errors = _run([instead.get(p, p) for p in paths], _filter(family, pdfa), outdir)
+        for p in paths:
+            results[p] = errors.get(instead.get(p, p)) or _out(p, outdir)
+    return results
+
+
+def _out(path: str, outdir: str, suffix: str = '.pdf') -> str:
+    return os.path.join(outdir, os.path.splitext(os.path.basename(path))[0] + suffix)
+
+
+def drop_media(path: str) -> int:
+    """PDF/A does not allow sound and video, LibreOffice puts them in from presentations. Takes them out, the picture on the page stays."""
+    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if re.search(rb'/Subtype\s*/Screen\b', data) is None:
+            return 0
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, NameObject
+    reader, dropped = PdfReader(path), 0
+    writer = PdfWriter(clone_from=reader)
+    writer.pdf_header = reader.pdf_header
+    for page in writer.pages:
+        old = page.get('/Annots')
+        old = old.get_object() if old is not None else []
+        new = ArrayObject(a for a in old if a.get_object().get('/Subtype') != '/Screen')
+        if len(new) != len(old):
+            dropped += len(old) - len(new)
+            for a in old:
+                if a.get_object().get('/Subtype') == '/Screen':     # the tree of tags still points here: the file itself must go
+                    for key in ('/A', '/AA', '/MK'):
+                        a.get_object().pop(key, None)
+            if new:
+                page[NameObject('/Annots')] = new
+            else:
+                del page['/Annots']
+    writer.compress_identical_objects(remove_duplicates=False, remove_unreferenced=True)
+    copy = path + '.tmp'
+    with open(copy, 'wb') as f:
+        writer.write(f)
+    os.replace(copy, path)
+    return dropped
 
 
 def pdf_pages(path: str) -> int:

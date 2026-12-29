@@ -7,7 +7,7 @@ import zipfile
 from xml.etree import ElementTree
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
-PARTS = re.compile(r'word/(?:document|header\d*|footer\d*)\.xml')
+PARTS = re.compile(r'word/(?:document\d*|header\d*|footer\d*)\.xml')
 HEIGHT = re.compile(rb'<w:trHeight\b[^>]*>')
 MAX_PART = 80_000_000       # bytes of one unpacked part
 
