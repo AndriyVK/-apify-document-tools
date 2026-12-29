@@ -260,7 +260,7 @@ def _one_place(page: Image.Image, box: tuple[int, int, int, int], langs: str) ->
 def judge(img: Image.Image, result: dict, least: float = LOW_CONFIDENCE) -> str:
     """How far a page can be trusted: 'ok', 'low_confidence', 'unread' (something is there, but no text came out) or 'blank'.
     For the two in the middle a warning is added."""
-    tables, seen = result.pop('_tables', None), result.pop('_look', '')
+    tables, seen, shaky = result.pop('_tables', None), result.pop('_look', ''), result.pop('_shaky', None)
     sure, text = result.get('meanConfidence'), result['text'].strip()
     if not text:
         if seen == 'blank' or not seen and look(img) == 'blank':
@@ -270,6 +270,9 @@ def judge(img: Image.Image, result: dict, least: float = LOW_CONFIDENCE) -> str:
     if sure is None or sure < least:
         how = f'({sure:g} of 100)' if sure is not None else '(not known)'
         result.setdefault('warnings', []).append(f'The text was read with low confidence {how}: check it by eye.')
+        return 'low_confidence'
+    if shaky:
+        result.setdefault('warnings', []).append(f'{shaky[0]} of {shaky[1]} table cells were read with doubt: check the tables by eye.')
         return 'low_confidence'
     if tables is not None and tables < min(least, LOW_CONFIDENCE):     # good tables have 70 and more, pages on their side 40
         result.setdefault('warnings', []).append(
@@ -457,6 +460,7 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     if found:
         straight, grids, moved = found
         for rows, cols in grids:
+            before = len(check.cell_confs), check.cells, check.unsure
             crops = [[straight.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
                      for r0, r1 in zip(rows, rows[1:])]
             try:
@@ -470,6 +474,9 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
                 kept.append((rows, cols))
                 if tb._rows_lost(moved, rows, cols):
                     check.lost_rows += 1
+            else:
+                del check.cell_confs[before[0]:]
+                check.cells, check.unsure = before[1:]
     else:
         moved = None
     lost = read_missed(prepared, data, moved, boxes, lambda crop: _tess_data(crop, langs, 'single-block'), doubts) \
@@ -517,7 +524,8 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
             last_par = key[:2]
         segs[line['seg']][-1].append(text)
     all_confs = [c for line in lines.values() for c in line['confs']]
-    whole = mean(data)      # with the words inside tables: a page of tables only has no other confidence
+    # a page of tables only has no other confidence than that of their cells
+    whole = sum(check.cell_confs) / len(check.cell_confs) if check.cell_confs else mean(data)
     text_parts, md_parts = [], []
     for k, paras in enumerate(segs):
         chunk = '\n\n'.join('\n'.join(p) for p in paras if p)
@@ -540,6 +548,7 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     if table_rows:
         result['tables'] = table_rows
         result['_tables'] = whole
+        result['_shaky'] = (check.unsure, check.cells) if check.shaky else None
         result['markdown'] = '\n\n'.join(md_parts)
     notes = check.warnings()
     if lost:

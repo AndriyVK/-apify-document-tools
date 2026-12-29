@@ -147,6 +147,34 @@ class CodeCheck:
         self.numbers: list[str] = []     # "Кількість 72 or 12": two readings of a number
         self.lost_rows = 0
         self.unread_tables = 0
+        self.cells = self.unsure = 0     # filled cells of the tables, numbers among them to be checked
+        self.cell_confs: list[float] = []       # words of the tables, cell by cell: the first reading of a page loses big tables
+
+    def odd_numbers(self, table: list[list[str]], has_text) -> None:
+        """Cells of a column of numbers that are no numbers, are shorter or longer than all the others or were not read at all.
+        `has_text(row, column)`: whether there is ink in a cell."""
+        for c in range(len(table[0]) if len(table) >= 10 else 0):
+            column = {r: row[c] for r, row in enumerate(table)}
+            digits = {r: re.sub(r'\D', '', t) for r, t in column.items() if re.fullmatch(r'[-+]?\d[\d\s.,]*%?', t)}
+            filled = [r for r, t in column.items() if t and (r or r in digits)]
+            if len(digits) < 8 or len(digits) < 0.8 * len(filled):
+                continue
+            head = table[0][c]
+            named = {n.split(' or ')[0] for n in self.numbers}
+            whole = [len(digits[r]) for r in digits if not re.search(r'[.,%]', column[r])]
+            usual = max(set(whole), key=whole.count) if whole else 0
+            for r, text in column.items():
+                strange = text and r and r not in digits or r in digits and usual >= 3 and whole.count(usual) >= 0.85 * len(digits) \
+                    and not re.search(r'[.,%]', text) and len(digits[r]) != usual
+                if strange and f'{head} {text}'.strip() not in named:
+                    self.numbers.append(f'{head} {text}'.strip())
+                elif not text and has_text(r, c):
+                    self.numbers.append(f'{head} row {r + 1} not read'.strip())
+
+    @property
+    def shaky(self) -> bool:
+        """So many cells were read differently twice that the others are not to be trusted either."""
+        return self.unsure >= 5 and self.unsure > 0.08 * self.cells
 
     def add(self, table: list[list[str]], doubts: list[tuple[int, int]], likely: set[tuple[int, int]]) -> None:
         """Takes the doubtful cells of one table and puts their codes in capitals like the others."""
@@ -165,9 +193,9 @@ class CodeCheck:
                 self.other += [table[r][c] for r in rows if (r, c) not in likely]
 
     def warnings(self) -> list[str]:
-        def names(codes):
+        def names(codes, most=100):
             codes = list(dict.fromkeys(codes))
-            return ', '.join(codes[:100]) + (' and more' if len(codes) > 100 else '')
+            return ', '.join(codes[:most]) + (' and more' if len(codes) > most else '')
 
         twins = [v for v in self.other if (w := _letters(v)) and _twin(w) and not (_vague(v) and 'І' not in w)]
         out = []
@@ -178,7 +206,7 @@ class CodeCheck:
                        'merged or missing: compare them with the scan')
         if self.numbers:
             out.append('check these table cells, two readings of the scan differ or a number stands among words: '
-                       + names(self.numbers))
+                       + names(self.numbers, 300))
         if self.likely:
             out.append('check these article codes first, two readings of the scan differ or the form is unusual: '
                        + names(self.likely))

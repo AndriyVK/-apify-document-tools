@@ -68,6 +68,7 @@ class Result:
     pages: list[dict] = field(default_factory=list)      # PDF: page number, how it was read, characters
     starts: list[tuple[int, int]] = field(default_factory=list)     # where each page begins in the Markdown
     lost: dict[int, int] = field(default_factory=dict)      # page: places that look like text and were not read
+    shaky: dict[int, tuple[int, int]] = field(default_factory=dict)      # page: table cells read with doubt, all cells
     doubts: dict[int, list[str]] = field(default_factory=dict)      # page: numbers from pale lines or beside dots to be checked
     joined: dict[int, str] = field(default_factory=dict)    # pages whose first table has the columns of the one before
     checks: list[tuple] = field(default_factory=list)    # for the report: page, text, confidence, blank, something to read
@@ -250,6 +251,8 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
                 res.lost[n] = seen['lost']
             if doubts := [*seen.get('beside', []), *seen.get('doubts', [])]:
                 res.doubts[n] = doubts
+            if seen.get('shaky'):
+                res.shaky[n] = seen['shaky']
             if need_ocr:
                 res.pages[-1]['confidence'] = seen.get('confidence') if own.strip() else None
             res.checks.append((n, own, res.pages[-1].get('confidence'), blank, res.pages[-1]['content']))
@@ -1098,8 +1101,11 @@ def _ocr_with_grids(img: Image.Image, grids, langs: str, data: dict | None = Non
     """Text above, beside and below each table from one OCR pass of the page; tables cell by cell."""
     if data is None:
         data = _tesseract_data(img, langs)
-    found = []
+    found, check = [], check or CodeCheck()
+    check.cells = check.unsure = 0      # of this page
+    check.cell_confs = []
     for rows, cols in grids:
+        before = len(check.cell_confs), check.cells, check.unsure
         crops = [[img.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
                  for r0, r1 in zip(rows, rows[1:])]
         try:
@@ -1110,8 +1116,17 @@ def _ocr_with_grids(img: Image.Image, grids, langs: str, data: dict | None = Non
             continue
         if _is_table(table):
             found.append((table, rows, cols))
+        else:
+            del check.cell_confs[before[0]:]
+            check.cells, check.unsure = before[1:]
     boxes = [(cols[0], rows[0], cols[-1], rows[-1]) for _, rows, cols in found]
     _add_missed(img, data, boxes, langs, seen)
+    if found and check.cell_confs and seen is not None:        # words beside the tables and words of their cells
+        beside = [float(c) for t, c, x, y, w, h in zip(data['text'], data['conf'], data['left'], data['top'], data['width'], data['height'])
+                  if t.strip() and float(c) >= 0 and not any(x0 <= x + w / 2 <= x1 and y0 <= y + h / 2 <= y1 for x0, y0, x1, y1 in boxes)]
+        confs = beside + check.cell_confs
+        seen['confidence'] = round(sum(confs) / len(confs), 1)
+        seen['shaky'] = (check.unsure, check.cells) if check.shaky else None
     segments = [[] for _ in range(len(found) + 1)]   # words before table k (above or beside it), then the rest
     for i, t in enumerate(data['text']):
         if data['level'][i] != 5 or not t.strip():
@@ -1138,15 +1153,16 @@ def _ocr_with_grids(img: Image.Image, grids, langs: str, data: dict | None = Non
 TALLEST = 30_000
 
 
-def _read_sheet(cells: list[Image.Image], langs: str) -> list[tuple[str, bool]]:
+def _read_sheet(cells: list[Image.Image], langs: str, confs: list[float] | None = None) -> list[tuple[str, bool]]:
     """Cells in one Tesseract call: a sheet of cells one under another (a call per cell is ~30 times slower).
-    Per cell: its text and whether it looks misread (stray marks, a lone letter, letters in a number)."""
+    Per cell: its text and whether it looks misread (stray marks, a lone letter, letters in a number).
+    `confs` gets the confidence of every word."""
     pads = [ImageOps.expand(c, border=20, fill=255) for c in cells]
     high = 0
     for n, p in enumerate(pads):        # a big table: Tesseract takes no picture higher than 32767 pixels
         high += p.height + 30
         if n and high > TALLEST:
-            return _read_sheet(cells[:n], langs) + _read_sheet(cells[n:], langs)
+            return _read_sheet(cells[:n], langs, confs) + _read_sheet(cells[n:], langs, confs)
     sheet = Image.new('L', (max(p.width for p in pads), sum(p.height + 30 for p in pads)), 255)
     spans, y = [], 0
     for p in pads:
@@ -1166,6 +1182,8 @@ def _read_sheet(cells: list[Image.Image], langs: str) -> list[tuple[str, bool]]:
         k = next((n for n, (a, b) in enumerate(spans) if a <= yc < b), None)
         if k is not None:
             words[k].append((d['left'][i], t.strip()))
+            if confs is not None:
+                confs.append(float(d['conf'][i]))
     out = []
     for ws in words:
         ws.sort()
@@ -1189,7 +1207,8 @@ def _read_table(crops, langs: str, check: CodeCheck | None = None) -> list[list[
     """All cells in one call; cells that look misread are read again in one call with scan specks filtered
     out, and only those still in doubt one by one."""
     flat = [c for row in crops for c in row]
-    first = _read_sheet(flat, langs)
+    check = check or CodeCheck()
+    first = _read_sheet(flat, langs, check.cell_confs)
     texts = [t for t, _ in first]
     doubt = [k for k, (text, bad) in enumerate(first) if bad or not text and _has_text(flat[k])]
     if doubt:
@@ -1210,10 +1229,13 @@ def _read_table(crops, langs: str, check: CodeCheck | None = None) -> list[list[
     for r, row in enumerate(table):
         for c, cell in enumerate(row):
             row[c] = _gap_thousands(crops[r][c], cell)
-    check = check or CodeCheck()
+    before = len(check.numbers)
     numbers = _check_numbers(table, crops, langs, check)
     marks, likely = [], set()
     _cyrillic_cells(table, crops, langs, marks, likely, check.alphabet, numbers)
+    check.odd_numbers(table, lambda r, c: _has_text(crops[r][c]))
+    check.cells += sum(bool(cell) for row in table for cell in row)
+    check.unsure += len(check.numbers) - before
     check.add(table, marks, likely)
     return table
 
@@ -1647,6 +1669,8 @@ def _convert_image(path, langs, max_pages, code_alphabet='auto') -> Result:
             res.lost[i + 1] = seen['lost']
         if doubts := [*seen.get('beside', []), *seen.get('doubts', [])]:
             res.doubts[i + 1] = doubts
+        if seen.get('shaky'):
+            res.shaky[i + 1] = seen['shaky']
         res.checks.append((i + 1, parts[-1], seen.get('confidence') if read else None,
                            not read and look(ImageOps.exif_transpose(frame)) == 'blank', True))
     res.warnings += check.warnings()

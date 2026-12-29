@@ -2,9 +2,10 @@
 import re
 
 import pytest
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from src.ocr import ocr
+from src.codes import CodeCheck
+from src.ocr import judge, ocr
 from src.tables import ConversionError
 
 
@@ -54,3 +55,29 @@ def test_a_very_long_screenshot_is_read():
         d.text((40, 100 + i * 298), f'Line {1000 + i} of a long screenshot', fill=0, font=ImageFont.truetype(FONT.path, 32))
     text, _ = read(img)
     assert len(set(re.findall(r'Line (1\d\d\d) of', text))) >= 114
+
+
+def test_a_big_table_read_well_is_trusted():
+    img = table(40)
+    res = ocr(img, 'eng')
+    assert res['meanConfidence'] >= 85 and judge(img, res) == 'ok'
+
+
+def test_a_blurred_table_is_not_trusted():
+    img = table(40).filter(ImageFilter.GaussianBlur(2))
+    res = ocr(img, 'eng')
+    assert judge(img, res) == 'low_confidence' and any('were read with doubt' in w for w in res['warnings'])
+
+
+def test_numbers_unlike_their_column_are_named():
+    column = [str(1000 + i * 7) for i in range(12)]
+    check = CodeCheck()
+    check.odd_numbers([[v, 'x'] for v in column], lambda r, c: True)
+    assert check.numbers == []
+    column[3], column[5], column[7] = '555', '', 'M14'
+    check.odd_numbers([['Sum', 'x']] + [[v, 'x'] for v in column], lambda r, c: True)
+    assert check.numbers == ['Sum 555', 'Sum row 7 not read', 'Sum M14']
+    prices = [['Sum']] + [[v] for v in '95 1200 340 15.50 8 770 64 1250 33 410 7'.split()]
+    check = CodeCheck()
+    check.odd_numbers(prices, lambda r, c: True)
+    assert check.numbers == []

@@ -169,6 +169,7 @@ async def main() -> None:
                 # text of a scan without a known confidence is not to be trusted either
                 states = ['low_confidence' if s == 'ok' and p['source'] == 'ocr' and p.get('confidence') is None else s
                           for s, p in zip(states, res.pages)] or states
+                states = ['low_confidence' if s == 'ok' and c[0] in res.shaky else s for s, c in zip(states, checks)]
                 for (page, text, conf, *_), status in zip(checks, states):
                     report.page(url, page, status, conf, text)
                 if res.cut:
@@ -181,6 +182,8 @@ async def main() -> None:
                 for page, numbers in res.doubts.items():
                     report.check_numbers(url, page, numbers)
                     res.warnings.append(('' if page is None else f'page {page}: ') + f'check these numbers from pale lines or beside rows of dots: {names(numbers)}')
+                res.warnings += [f'page {page}: {n} of {cells} table cells were read with doubt: check the tables by eye'
+                                 for page, (n, cells) in res.shaky.items()]
                 report.end_of_file(url, name or '')
                 if res.lost:
                     res.warnings.append('page(s) ' + ', '.join(map(str, list(res.lost)[:50]))

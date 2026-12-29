@@ -214,8 +214,17 @@ def _apart(page: Image.Image, data: dict, moves: list[tuple], read: Callable[[Im
     for i, (n, x0, y0, x1, y1) in enumerate(joined):
         a, b, whole = texts[i], texts[k + i], data['text'][n].strip()
         if not a or not b or re.sub(r'\W', '', a + b) != re.sub(r'\W', '', whole):       # the same signs, only apart
-            doubts += [whole] if re.search(r'\d', whole) else []
-            continue
+            if not re.search(r'\d', whole):
+                continue
+            # not read apart: cut at the point nearest to the seam, and the number is named
+            seam = (x0 - data['left'][n]) / max(data['width'][n], 1) * len(whole)
+            at = min((i for i, ch in enumerate(whole) if i and ch in '.,$€£'), key=lambda i: abs(i - seam), default=None)
+            if at is None or abs(at - seam) > 1.5 or not re.search(r'\d', whole[at:]):
+                doubts.append(whole)
+                continue
+            a, b = whole[:at], whole[at:]
+            confs[k + i] = float(data['conf'][n])
+            doubts.append(f'{a} {b}')
         data['text'][n], data['width'][n] = a, x0 - 1 - data['left'][n]
         add(n, b, confs[k + i], x0, x1)
     for (n, x0, y0, x1, y1), text, conf in zip(missed, texts[2 * k:], confs[2 * k:]):
