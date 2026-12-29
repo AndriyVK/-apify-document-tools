@@ -59,6 +59,8 @@ HTML to PDF:
 | `waitUntil`, `delayMs`, `timeoutSecs` | When to capture |
 | `viewportWidth`, `viewportHeight`, `darkMode`, `quality` | Look of the capture |
 | `pdfFormat`, `pdfLandscape`, `pdfScreenMedia`, `pdfMargin` | PDF options |
+| `pdfPageNumbers` | `2 / 7` at the bottom of every sheet, off by default |
+| `mergePdf` | Also return `merged.pdf`: all pages in one file, a bookmark for each (free), off by default |
 
 ## Output
 
@@ -79,8 +81,16 @@ HTML to PDF:
 }
 ```
 
-Pages that answer with an HTTP error (e.g. 404) are captured as they look, with `status` showing the code. A page that
+Pages that answer with an HTTP error (e.g. 404) are captured as they look, with `status` showing the code. When a block page ("Just a
+moment...") or an empty page was saved instead of the content, `warnings` says so. A page that
 does not load at all gets an `error` field instead and is **not charged**.
+
+### Web page to PDF
+
+- The whole page is printed, also when the site locks it to the height of the window and scrolls inside.
+- Chats, pop-ups and other floating blocks do not cover the text on every sheet; a bar at the top stays once. Turn it off with
+  `hideCookieBanners: false`. Your own `html` is printed exactly as it is written.
+- Long lines of code are wrapped instead of cut, empty sheets at the end are dropped.
 
 ## Pricing
 

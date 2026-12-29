@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import tempfile
 import urllib.parse
 
 from apify import Actor
 from playwright.async_api import async_playwright
 
 from .netguard import is_public_host
-from .shot import DEVICES, ShotError, capture, device_options
+from .shot import DEVICES, ShotError, capture, device_options, merge_pdfs
 
 EVENT_SHOT = 'screenshot'
 FORMATS = ('png', 'jpeg', 'webp', 'pdf')
@@ -69,7 +71,9 @@ async def main() -> None:
             'pdfLandscape': bool(inp.get('pdfLandscape', False)),
             'pdfScreenMedia': bool(inp.get('pdfScreenMedia', False)),
             'pdfMargin': inp.get('pdfMargin') or '10mm',
+            'pdfPageNumbers': bool(inp.get('pdfPageNumbers', False)),
         }
+        merge = fmt == 'pdf' and bool(inp.get('mergePdf', False))
         width = int(inp.get('viewportWidth') or 0)
         height = int(inp.get('viewportHeight') or 0)
         dark = bool(inp.get('darkMode', False))
@@ -83,6 +87,8 @@ async def main() -> None:
         charging = Actor.get_charging_manager()
         store = await Actor.open_key_value_store()
         ok = failed = 0
+        parts: list[tuple[str, str]] = []
+        tmp = tempfile.mkdtemp()
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(args=['--disable-dev-shm-usage'])
             ctx_opts = device_options(pw, device, width, height, dark)
@@ -98,11 +104,23 @@ async def main() -> None:
                     await Actor.push_data({'url': label, 'error': str(e)})
                     continue
                 key = _key(target, idx, EXT[fmt])
-                await store.set_value(key, res.pop('data'), content_type=res.pop('contentType'))
+                data = res.pop('data')
+                await store.set_value(key, data, content_type=res.pop('contentType'))
+                if merge:
+                    parts.append((os.path.join(tmp, f'{idx:05d}.pdf'), res['title'] or label))
+                    with open(parts[-1][0], 'wb') as f:
+                        f.write(data)
                 await Actor.push_data({'url': label, 'format': fmt, 'device': device, 'key': key,
                                        'fileUrl': await store.get_public_url(key), **res})
                 # One event per produced screenshot or PDF, after it is saved
                 await Actor.charge(EVENT_SHOT)
                 ok += 1
             await browser.close()
+        if len(parts) > 1:
+            dest = os.path.join(tmp, 'merged.pdf')
+            sheets = await asyncio.to_thread(merge_pdfs, parts, dest)
+            with open(dest, 'rb') as f:
+                await store.set_value('merged.pdf', f.read(), content_type='application/pdf')
+            await Actor.push_data({'url': None, 'merged': True, 'format': 'pdf', 'key': 'merged.pdf', 'pages': sheets,
+                                   'fileUrl': await store.get_public_url('merged.pdf')})
         await Actor.set_status_message(f'Captured {ok} page(s), failed {failed}.')

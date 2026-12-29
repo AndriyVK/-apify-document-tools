@@ -5,8 +5,11 @@
         "type": "object",
         "properties": {
             "url": {
-                "type": "string",
-                "description": "Requested URL, or \"html\" for raw HTML"
+                "type": [
+                    "string",
+                    "null"
+                ],
+                "description": "Requested URL, \"html\" for raw HTML, null for merged.pdf"
             },
             "finalUrl": {
                 "type": "string",
@@ -55,6 +58,18 @@
             "blockedRequests": {
                 "type": "integer",
                 "description": "Requests to private network addresses blocked for security"
+            },
+            "warnings": {
+                "type": "array",
+                "description": "Only when there is something: a block page or an error page was saved, the page is empty"
+            },
+            "merged": {
+                "type": "boolean",
+                "description": "true for the record of merged.pdf (only with mergePdf)"
+            },
+            "pages": {
+                "type": "integer",
+                "description": "Sheets in merged.pdf"
             },
             "error": {
                 "type": "string",

@@ -80,7 +80,7 @@
         "hideCookieBanners": {
             "title": "Hide cookie banners",
             "type": "boolean",
-            "description": "Hide floating cookie and consent banners (OneTrust, Cookiebot, Didomi and similar).",
+            "description": "Hide floating cookie and consent banners (OneTrust, Cookiebot, Didomi and similar). In a PDF of a web page also chats and other floating blocks that would cover the text on every sheet.",
             "default": true
         },
         "scrollToBottom": {
@@ -170,6 +170,18 @@
             "type": "boolean",
             "default": false,
             "description": "Off = the site's print styles (clean, no menus); on = exactly as on screen."
+        },
+        "pdfPageNumbers": {
+            "title": "Page numbers in the PDF",
+            "type": "boolean",
+            "description": "Print \"2 / 7\" at the bottom of every sheet. Needs a margin of 10mm or more.",
+            "default": false
+        },
+        "mergePdf": {
+            "title": "One PDF of all pages",
+            "type": "boolean",
+            "description": "With format \"pdf\": also return merged.pdf with all pages in order and a bookmark for each (free).",
+            "default": false
         },
         "pdfMargin": {
             "title": "PDF margin",
