@@ -103,7 +103,7 @@
             },
             "doubtfulNumbers": {
                 "type": "array",
-                "description": "Numbers from pale lines that may be read wrong: compare them with the picture (only when there are such)"
+                "description": "Numbers from pale lines or beside rows of dots that may be read wrong: compare them with the picture (only when there are such)"
             },
             "warnings": {
                 "type": "array",

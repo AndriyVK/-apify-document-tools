@@ -227,3 +227,51 @@ def test_words_of_few_letters_are_words():
     words = ['Tennessee', 'Mississippi', 'possesses', 'assesses']
     text = ocr(faded(lambda d: [d.text((160, 1100 + i * 52), f'Goods for {words[i % 4]} store', 255, FONT) for i in range(16)]), 'eng')['text']
     assert all(text.count(w) == 4 for w in words)
+
+
+@pytest.mark.parametrize('dots', ['. ', '\u00b7', '\u2026'])
+def test_clear_contents_keep_every_title(dots):
+    text = ocr(contents(dots, 186), 'eng')['text']
+    assert len(re.findall(r'Chapter \d+ about the goods', text)) >= 17
+    assert not [w for w in re.findall(r'[^\W\d_]{4,}', text) if w not in ('Clear', 'paragraph', 'line', 'about', 'goods', 'Chapter')]
+
+
+def test_page_numbers_of_contents_stay_in_their_places():
+    res = ocr(contents('. ', 186), 'eng', words=True)
+    text = res['text']
+    assert sum(bool(re.search(rf'Chapter {i + 1} about the goods\W+{i * 7 + 3}\b', text)) for i in range(20)) >= 14
+    right = [w for w in res['words'] if re.fullmatch(r'\W*\d{2,3}', str(w['text'])) and w['bbox'][1] > 1090 and w['bbox'][0] > 700]
+    assert len(right) >= 14 and all(1425 <= w['bbox'][0] <= 1460 for w in right)
+
+
+def prices(values, right=False):
+    def draw_on(d):
+        for i, v in enumerate(values):
+            y, name = 1100 + i * 58, f'Clamp type {i + 10}'
+            d.text((160, y), name, 255, FONT)
+            x, end = 180 + d.textlength(name, FONT), (800 if right else 1450) - d.textlength(v, FONT)
+            d.text((x, y), '.' * int((end - 20 - x) / d.textlength('.', FONT)), 255, FONT)
+            d.text((end, y), v, 255, FONT)
+            if right:
+                d.text((950, y), f'Page {i + 1} sheet {100 + i * 7}', 255, FONT)
+    return faded(draw_on, 0, 210)
+
+
+@pytest.mark.parametrize('values', [['.50', '.75', '1.25', '.99'], ['.5', '1', '2', '.75', '3'], ['12.50', '-'], ['$12.50', '8.10']])
+def test_a_wrong_price_beside_dots_is_named(values):
+    values = (values * 5)[:20]
+    res = ocr(prices(values), 'eng')
+    text, named = res['text'], ' '.join(res.get('doubtfulNumbers') or [])
+    wrong = []
+    for i, v in enumerate(values):
+        got = re.search(rf'Clamp ?type ?{i + 10}(?!\d)[ |]*(\S*)', text)
+        if v != '-' and (not got or got[1] != v):
+            wrong.append((i + 10, v, got and got[1]))
+    assert len(wrong) <= 5 and not [w for w in wrong if w[2] and w[2] not in named], (wrong, named)
+
+
+def test_a_column_without_dots_keeps_its_numbers():
+    res = ocr(prices([f'{137 + i * 31}' for i in range(18)], right=True), 'eng')
+    text = res['text']
+    assert sum(bool(re.search(rf'\b{137 + i * 31}\b', text)) for i in range(18)) >= 17
+    assert sum(bool(re.search(rf'\b{100 + i * 7}\b', text)) for i in range(18)) >= 16

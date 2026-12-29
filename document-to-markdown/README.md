@@ -122,8 +122,9 @@ Every run saves a record `REPORT` in its key-value store, so a script does not h
   charge or of pages) and wrong words. A blank sheet is not a problem.
 - A place of a scan with lines of text that could not be read or were read with doubt (blurred, washed out) is the problem `unread_area` and a
   warning. Faded lines beside clear text are read separately with their own contrast.
-- Rows of dots in contents and forms are not read as words, pale titles are read together with their page numbers.
-- Numbers from such lines that may be read wrong are listed in a warning (`check these numbers from pale lines: 40784,42`) and are the
+- Rows of dots in contents and forms are not read as words, pale titles are read together with their page numbers. Price lists
+  and contents with dots come out as a table: name, value.
+- Numbers from such lines or beside rows of dots that may be read wrong are listed in a warning (`check these numbers from pale lines or beside rows of dots: 40784,42`) and are the
   problem `check_numbers`.
 - `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
   exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.

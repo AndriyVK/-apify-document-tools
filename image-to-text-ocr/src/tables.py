@@ -262,10 +262,18 @@ def _to_straight(data: dict, img: Image.Image, straight: Image.Image) -> dict:
     return out
 
 
+TALLEST = 30_000
+
+
 def _read_sheet(cells: list[Image.Image], langs: str) -> list[tuple[str, bool]]:
     """Cells in one Tesseract call: a sheet of cells one under another (a call per cell is ~30 times slower).
     Per cell: its text and whether it looks misread (stray marks, a lone letter, letters in a number)."""
     pads = [ImageOps.expand(c, border=20, fill=255) for c in cells]
+    high = 0
+    for n, p in enumerate(pads):        # a big table: Tesseract takes no picture higher than 32767 pixels
+        high += p.height + 30
+        if n and high > TALLEST:
+            return _read_sheet(cells[:n], langs) + _read_sheet(cells[n:], langs)
     sheet = Image.new('L', (max(p.width for p in pads), sum(p.height + 30 for p in pads)), 255)
     spans, y = [], 0
     for p in pads:

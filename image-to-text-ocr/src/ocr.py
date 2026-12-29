@@ -16,8 +16,8 @@ from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from . import tables as tb
 from .fields import best_fields, has_sums
 from .codes import CodeCheck
-from .contrast import few, is_text, look, marked_area, mean, only_there, plain, probe, stronger, sure_words
-from .missed import hopeless, names, read_missed
+from .contrast import at_most, few, is_text, look, marked_area, mean, only_there, plain, probe, stronger, sure_words
+from .missed import hopeless, names, read_missed, without_leaders
 from .paper import back, find_paper, flatten
 
 try:
@@ -28,11 +28,12 @@ except ImportError:  # HEIC support is optional for local runs
 
 Image.MAX_IMAGE_PIXELS = 200_000_000
 PDF_DPI = 300
+TALLEST = 30_000
 MIN_SIDE = 600  # small images are upscaled 2x; upscaling normal-size scans makes results worse
 LOW_CONFIDENCE = 60   # mean confidence of a page worth checking for a wrong turn
 LONG_PAGE = 14        # seconds of work after which a page gets no more readings: they would cost more than it brings
 SURE_TURN = 2         # orientation confidence of Tesseract
-PSM = {'auto': 3, 'single-block': 6, 'single-line': 7, 'sparse': 11}
+PSM = {'auto': 3, 'one-column': 4, 'single-block': 6, 'single-line': 7, 'sparse': 11}
 # Tesseract's OpenMP threads only fight over the fraction of a core an Actor gets
 os.environ.setdefault('OMP_THREAD_LIMIT', '1')
 
@@ -115,8 +116,8 @@ def prepare(img: Image.Image) -> Image.Image:
         rgba = img.convert('RGBA')
         bg.paste(rgba, mask=rgba.split()[-1])
         img = bg
-    img = img.convert('L')
-    if min(img.size) < MIN_SIDE:
+    img = at_most(img.convert('L'), TALLEST)        # a very long screenshot: Tesseract takes 32767 pixels at most
+    if min(img.size) < MIN_SIDE and 2 * max(img.size) <= TALLEST:
         img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
     return img
 
@@ -419,6 +420,9 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     if prepared.width != img.width:
         scale = img.width / prepared.width
     data = _tess_data(prepared, langs, psm)
+    doubts: list[str] = []
+    if psm == 'auto' and not few(_words_text(data)):
+        prepared, data, _, doubts = without_leaders(prepared, data, lambda page, one: _tess_data(page, langs, 'one-column' if one else psm))
     state, done = '', False     # `done`: an empty sheet or one small mark on it, another reading would find nothing
     if psm == 'auto' and few(_words_text(data)):
         state = look(prepared) if not _words_text(data) else ''
@@ -452,22 +456,22 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
     table_rows, boxes, kept, check = [], [], [], CodeCheck(code_alphabet)
     if found:
         straight, grids, moved = found
-        try:
-            for rows, cols in grids:
-                crops = [[straight.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
-                         for r0, r1 in zip(rows, rows[1:])]
+        for rows, cols in grids:
+            crops = [[straight.crop((c0 + 5, r0 + 5, c1 - 4, r1 - 4)) for c0, c1 in zip(cols, cols[1:])]
+                     for r0, r1 in zip(rows, rows[1:])]
+            try:
                 t = tb._fix_columns(tb._read_table(crops, langs, check))
-                if tb._is_table(t):
-                    table_rows.append(t)
-                    boxes.append((cols[0], rows[0], cols[-1], rows[-1]))
-                    kept.append((rows, cols))
-                    if tb._rows_lost(moved, rows, cols):
-                        check.lost_rows += 1
-        except tb.ConversionError as e:
-            raise OcrError(f'OCR failed: {str(e)[:200]}') from e
+            except tb.ConversionError:      # the page is not lost because of one table: its words stay in the text
+                check.unread_tables += 1
+                continue
+            if tb._is_table(t):
+                table_rows.append(t)
+                boxes.append((cols[0], rows[0], cols[-1], rows[-1]))
+                kept.append((rows, cols))
+                if tb._rows_lost(moved, rows, cols):
+                    check.lost_rows += 1
     else:
         moved = None
-    doubts: list[str] = []
     lost = read_missed(prepared, data, moved, boxes, lambda crop: _tess_data(crop, langs, 'single-block'), doubts) \
         if psm == 'auto' and find_tables and not photo and (_words_text(data) or done) else []
     lines, word_list, blocks = {}, [], []
@@ -543,7 +547,7 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         notes = [*notes, f'{len(lost)} place(s) on this page have lines of text that could not be read or were read with doubt, see "unreadAreas".']
     if doubts:
         result['doubtfulNumbers'] = list(dict.fromkeys(doubts))
-        notes = [*notes, f'check these numbers from pale lines: {names(doubts)}']
+        notes = [*notes, f'check these numbers from pale lines or beside rows of dots: {names(doubts)}']
     if notes:
         result['warnings'] = notes
     if reordered:

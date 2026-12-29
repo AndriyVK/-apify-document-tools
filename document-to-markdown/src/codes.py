@@ -146,6 +146,7 @@ class CodeCheck:
         self.columns: list[str] = []     # nearly every code of the column is doubtful
         self.numbers: list[str] = []     # "Кількість 72 or 12": two readings of a number
         self.lost_rows = 0
+        self.unread_tables = 0
 
     def add(self, table: list[list[str]], doubts: list[tuple[int, int]], likely: set[tuple[int, int]]) -> None:
         """Takes the doubtful cells of one table and puts their codes in capitals like the others."""
@@ -170,6 +171,8 @@ class CodeCheck:
 
         twins = [v for v in self.other if (w := _letters(v)) and _twin(w) and not (_vague(v) and 'І' not in w)]
         out = []
+        if self.unread_tables:
+            out.append(f'{self.unread_tables} table(s) could not be read cell by cell: their words are in the text, without rows and columns')
         if self.lost_rows:
             out.append(f'{self.lost_rows} table(s) in the scan have more lines of text than rows found, rows may be '
                        'merged or missing: compare them with the scan')

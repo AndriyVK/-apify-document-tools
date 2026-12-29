@@ -1,6 +1,7 @@
 """Blank sheets as scanners and phones give them, and pages that must not be taken for blank."""
 import numpy as np
 import pytesseract
+import pytest
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from src.contrast import look, marked_area, only_there
@@ -91,3 +92,13 @@ def test_an_empty_sheet_is_read_once(monkeypatch):
         rotation_hint(img, res)
         assert len([c for c in calls if c == img.size or c == 'osd']) == 1 and len(calls) <= most
         assert judge(img, res) == ('ok' if 'RECEIVED' in res['text'] else 'blank') and '_look' not in res
+
+
+@pytest.mark.parametrize('text, top', [('14', 15), ('114', 15), ('7', 15), ('14', 13), ('14', 20)])
+def test_a_lone_page_number_is_not_a_blank_sheet(text, top):
+    page = Image.new('RGB', (1654, 2339), (250,) * 3)
+    ImageDraw.Draw(page).text((827, 2339 - round(top / 25.4 * 200)), text, fill=(40,) * 3, anchor='mb',
+                              font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf', 33))
+    grain = Image.effect_noise(page.size, 50).convert('RGB')
+    assert look(Image.blend(page, grain, .12)) != 'blank'
+    assert look(Image.blend(Image.new('RGB', page.size, (250,) * 3), grain, .12)) == 'blank'

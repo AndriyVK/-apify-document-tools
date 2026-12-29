@@ -97,7 +97,14 @@ def look(img: Image.Image) -> str:
     if float(((wide - soft)[dy:a.shape[0] - dy, dx:a.shape[1] - dx] >= 4).mean()) > 0.015:
         return 'faint'
     # about 400 pixels (of 2 million) is less than one pale line of text and more than forty specks
-    return 'faint' if int((marks > max(10, 5 * noise)).sum()) > 400 * max(marks.size / 2_000_000, 0.25) else 'blank'
+    if int((marks > max(10, 5 * noise)).sum()) > 400 * max(marks.size / 2_000_000, 0.25):
+        return 'faint'
+    # a lone page number is less than that, but its marks stand together; grain, specks and a pressed-in stamp give no two such squares
+    page = at_most(grey, LONG_SIDE)
+    if min(page.size) < 5 * STEP:
+        return 'blank'
+    near = Image.fromarray((_dense(page, 20, 6) * 255).astype('uint8')).filter(ImageFilter.BoxBlur(2))      # squares of 25 around
+    return 'faint' if np.asarray(near).max() >= 255 * 1.5 / 25 else 'blank'
 
 
 STEP = 16           # pixels in a side of a square of `_dense`

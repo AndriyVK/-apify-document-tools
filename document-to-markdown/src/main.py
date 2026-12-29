@@ -180,7 +180,7 @@ async def main() -> None:
                     report.unread_area(url, page, areas)
                 for page, numbers in res.doubts.items():
                     report.check_numbers(url, page, numbers)
-                    res.warnings.append(('' if page is None else f'page {page}: ') + f'check these numbers from pale lines: {names(numbers)}')
+                    res.warnings.append(('' if page is None else f'page {page}: ') + f'check these numbers from pale lines or beside rows of dots: {names(numbers)}')
                 report.end_of_file(url, name or '')
                 if res.lost:
                     res.warnings.append('page(s) ' + ', '.join(map(str, list(res.lost)[:50]))

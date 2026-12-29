@@ -74,7 +74,7 @@ class Report:
 
     def check_numbers(self, url: str, page: int | None, numbers: list[str]) -> None:
         self._add(url=url, page=page, status='check_numbers', numbers=list(dict.fromkeys(numbers))[:50],
-                  message='numbers from pale lines that may be read wrong')
+                  message='numbers that may be read wrong: from pale lines or beside rows of dots')
 
     def error(self, url: str, message: str) -> None:
         self.errors += 1

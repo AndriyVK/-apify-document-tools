@@ -141,7 +141,7 @@ Every run saves a record `REPORT` in its key-value store, so a script does not h
 - Pages may also have `unreadAreas`: places with lines of text (blurred, washed out) that could not be read or were read with doubt, as `[x, y, width, height]`. In
   the report this is the problem `unread_area`, so a lost paragraph beside clear text is seen too.
 - Rows of dots in contents and forms are not read as words, pale titles are read together with their page numbers.
-- Numbers from pale lines that may be read wrong stand in `doubtfulNumbers` and in a warning (`check these numbers from pale lines: 40784,42`),
+- Numbers from pale lines or beside rows of dots that may be read wrong stand in `doubtfulNumbers` and in a warning (`check these numbers from pale lines or beside rows of dots: 40784,42`),
   in the report this is the problem `check_numbers`. The rest of the text stays as it was read.
 - `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
   exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
