@@ -16,6 +16,7 @@
             "markdownKey": { "type": "string", "description": "Key-value store record with the full Markdown if it was truncated" },
             "tables": { "type": "array", "description": "Tables as rows of cells, header row first" },
             "chunks": { "type": "array", "description": "RAG chunks: index, heading, text and, for PDFs, page and pageEnd (only when chunkSize > 0)" },
+            "numbers": { "type": "array", "description": "Numbers of table cells (when Values of numbers is on): table, row, column, text, value, format, decidedBy or ambiguous with candidates" },
             "pages": { "type": "array", "description": "PDF pages: page number, source (text, ocr or blank), characters, confidence 0-100 of pages read by OCR" },
             "warnings": { "type": "array", "items": { "type": "string" } },
             "seconds": { "type": "number", "description": "Processing time" },

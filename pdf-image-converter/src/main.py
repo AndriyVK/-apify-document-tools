@@ -47,6 +47,7 @@ async def main() -> None:
         max_width = int(inp.get('maxWidth') or 0)
         pages_spec = inp.get('pages') or ''
         merge_images = bool(inp.get('mergeImagesIntoOnePdf', False))
+        keep_date = bool(inp.get('keepDate', False))
         make_zip = bool(inp.get('zipAll', False))
 
         charging = Actor.get_charging_manager()
@@ -79,7 +80,7 @@ async def main() -> None:
                             item['sourcePages'] = total
                         else:
                             outs = await asyncio.to_thread(convert_image, src, outdir, stem, fmt=fmt,
-                                                           quality=quality, max_width=max_width)
+                                                           quality=quality, max_width=max_width, keep_date=keep_date)
                             if left is not None and len(outs) > left:
                                 warnings.append(f'only {left} of {len(outs)} frames kept: maximum charge per run reached')
                                 outs = outs[:left]

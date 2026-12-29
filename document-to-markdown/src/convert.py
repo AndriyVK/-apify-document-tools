@@ -23,7 +23,8 @@ from PIL import Image, ImageFilter, ImageOps
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 from .columns import (BOLD, CAPTION, HYPHEN, SECTION, clean_chars, drop_stray_sections, heading_level, is_bold,
                       join_words, looks_like_heading, regions)
-from .contrast import few, is_text, look, marked_area, only_there, probe, stronger
+from .contrast import plain, few, is_text, look, marked_area, only_there, probe, stronger, uneven_light
+from .missed import hopeless, read_missed
 from .pages import nearly_empty, page_starts
 from .ruled import is_chart, plain_tables, ruled_tables
 
@@ -66,6 +67,8 @@ class Result:
     warnings: list[str] = field(default_factory=list)
     pages: list[dict] = field(default_factory=list)      # PDF: page number, how it was read, characters
     starts: list[tuple[int, int]] = field(default_factory=list)     # where each page begins in the Markdown
+    lost: dict[int, int] = field(default_factory=dict)      # page: places that look like text and were not read
+    doubts: dict[int, list[str]] = field(default_factory=dict)      # page: numbers from pale lines to be checked
     joined: dict[int, str] = field(default_factory=dict)    # pages whose first table has the columns of the one before
     checks: list[tuple] = field(default_factory=list)    # for the report: page, text, confidence, blank, something to read
     cut: str = ''       # why a part of the document was not converted
@@ -243,6 +246,10 @@ def _convert_pdf(path, ocr_mode, langs, max_pages, page_budget, password=None, p
             source = 'ocr' if need_ocr else 'blank' if blank else 'text'
             res.pages.append({'page': n, 'source': source, 'characters': len(own.strip()),
                               'content': need_ocr or img is None and _has_pictures(page)})
+            if seen.get('lost'):
+                res.lost[n] = seen['lost']
+            if seen.get('doubts'):
+                res.doubts[n] = seen['doubts']
             if need_ocr:
                 res.pages[-1]['confidence'] = seen.get('confidence') if own.strip() else None
             res.checks.append((n, own, res.pages[-1].get('confidence'), blank, res.pages[-1]['content']))
@@ -573,31 +580,53 @@ def _cell(c) -> str:
 def _ocr_image(img: Image.Image, langs: str, check: CodeCheck | None = None, faint: bool = False,
                seen: dict | None = None) -> str:
     """`seen`: gets 'confidence', the average confidence of the words, 0-100."""
+    seen = {} if seen is None else seen
     text = '' if faint else _ocr_once(img, langs, check, seen)
+    # on a photo the first reading decides: a few lines found beside it do not replace the reading with darkened marks
+    first = seen.pop('first', text)
+    photo = few(first) and uneven_light(ImageOps.exif_transpose(img))
     if few(text):
         page = ImageOps.exif_transpose(img).convert('L')
         if box := marked_area(page):       # one word or a stamp on an almost empty sheet: only this place is read
             word = '' if text.strip() else _one_place(page.crop(box), langs, seen)
             if only_there(page, box):
                 return text if text.strip() else word
-    if few(text):       # pale print or coloured paper: once more with the marks darkened
+        if not photo and hopeless(page, [box] if box else [], lambda crop: _read_block(crop, langs)):
+            seen['lost'] = max(seen.get('lost', 0), 1)
+            return text
+    if few(text) or photo:       # pale print or coloured paper: once more with the marks darkened
         strong = stronger(ImageOps.exif_transpose(img))
-        if is_text(_tesseract_data(probe(strong), langs), text):
+        if is_text(_tesseract_data(probe(strong), langs), first):
             return _ocr_once(strong, langs, check, seen)
     return text
 
 
 def _one_place(crop: Image.Image, langs: str, seen: dict | None) -> str:
     """The words Tesseract is sure of, '' when there is none of three letters and more."""
-    try:
-        data = pytesseract.image_to_data(crop, lang=langs, config='--psm 6', output_type=pytesseract.Output.DICT)
-    except pytesseract.TesseractError as e:
-        raise ConversionError(f'OCR failed: {e}') from e
+    data = _read_block(crop, langs)
     data['text'] = [t if float(c) >= 60 else '' for t, c in zip(data['text'], data['conf'])]
     if not any(float(c) >= 70 and re.search(r'[^\W_]{3,}', t) for t, c in zip(data['text'], data['conf'])):
         return ''
     _note_confidence(data, seen)
     return _data_text(data).strip()
+
+
+def _read_block(crop: Image.Image, langs: str) -> dict:
+    try:
+        return pytesseract.image_to_data(plain(crop), lang=langs, config='--psm 6', output_type=pytesseract.Output.DICT)
+    except pytesseract.TesseractError as e:
+        raise ConversionError(f'OCR failed: {e}') from e
+
+
+def _add_missed(img: Image.Image, data: dict, boxes: list[tuple], langs: str, seen: dict | None) -> None:
+    if any((t or '').strip() for t in data['text']):
+        if seen is not None:
+            seen['first'] = _data_text(data)
+        doubts: list[str] = []
+        lost = read_missed(img, data, None, boxes, lambda crop: _read_block(crop, langs), doubts)
+        _note_confidence(data, seen)
+        if seen is not None:
+            seen['lost'], seen['doubts'] = len(lost), doubts
 
 
 def _note_confidence(data: dict, seen: dict | None) -> None:
@@ -618,7 +647,7 @@ def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None, seen
     if grids:
         data = _tesseract_data(straight, langs)
         _note_confidence(data, seen)
-        return _ocr_with_grids(straight, grids, langs, data, check)
+        return _ocr_with_grids(straight, grids, langs, data, check, seen)
     data = _tesseract_data(img, langs)
     _note_confidence(data, seen)
     try:
@@ -629,20 +658,21 @@ def _ocr_once(img: Image.Image, langs: str, check: CodeCheck | None = None, seen
     except Exception:  # noqa: BLE001
         grids = []
     if grids:
-        return _ocr_with_grids(straight, grids, langs, moved, check)
+        return _ocr_with_grids(straight, grids, langs, moved, check, seen)
+    _add_missed(img, data, [], langs, seen)
     return _fix_lookalikes(_ocr_layout(_data_text(data)), langs)
 
 
 def _tesseract(img: Image.Image, langs: str, psm: int, extra: str = '') -> str:
     try:
-        return pytesseract.image_to_string(img, lang=langs, config=f'--psm {psm} {extra}'.strip())
+        return pytesseract.image_to_string(plain(img), lang=langs, config=f'--psm {psm} {extra}'.strip())
     except pytesseract.TesseractError as e:
         raise ConversionError(f'OCR failed: {e}') from e
 
 
 def _tesseract_data(img: Image.Image, langs: str) -> dict:
     try:
-        return pytesseract.image_to_data(img, lang=langs, config='--psm 3', output_type=pytesseract.Output.DICT)
+        return pytesseract.image_to_data(plain(img), lang=langs, config='--psm 3', output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError as e:
         raise ConversionError(f'OCR failed: {e}') from e
 
@@ -749,21 +779,34 @@ def _deskew(img: Image.Image) -> Image.Image:
     """Rotate by the angle (-3..3 deg) that makes text lines and rules sharpest in the row profile. A rough search on
     a small copy, then an exact one: at 0.1 deg a thin rule across the page already leaves its pixel row."""
     small = img.resize((max(1, img.width // 4), max(1, img.height // 4)), Image.BILINEAR)
-    best_angle, best_score = 0.0, -1.0
-    for tenth in range(-30, 31):
-        a = tenth / 10
-        ink = np.asarray(small.rotate(a, resample=Image.BILINEAR, fillcolor=255)) < GRID_DARK
-        prof = ink.sum(axis=1).astype(np.float64)
-        score = float(((prof[1:] - prof[:-1]) ** 2).sum())
-        if score > best_score:
-            best_angle, best_score = a, score
+    known = getattr(img, '_straightened', None)
+    if known is not None:           # rules were looked for first, words without rules after that
+        return known
+    scores: dict[int, float] = {}
+
+    def look_at(tenth: int) -> float:
+        if tenth not in scores:
+            ink = np.asarray(small.rotate(tenth / 10, resample=Image.BILINEAR, fillcolor=255)) < GRID_DARK
+            prof = ink.sum(axis=1).astype(np.float64)
+            scores[tenth] = float(((prof[1:] - prof[:-1]) ** 2).sum())
+        return scores[tenth]
+
+    for tenth in range(-30, 31, 2):         # every second angle, then the neighbours of the best ones
+        look_at(tenth)
+    for tenth in sorted(scores, key=scores.get, reverse=True)[:4]:
+        for near in (tenth - 1, tenth + 1):
+            if -30 <= near <= 30:
+                look_at(near)
+    best_angle = max(sorted(scores), key=scores.get) / 10
     exact = _exact_angle(img, best_angle)
     if abs(exact - best_angle) > 0.02 or not best_angle:
         best_angle = exact
     if abs(best_angle) < 0.03:
+        img._straightened = img
         return img
     straight = img.rotate(best_angle, resample=Image.BICUBIC, fillcolor=255)
     straight.info['deskew_angle'] = best_angle
+    img._straightened = straight
     return straight
 
 
@@ -1017,7 +1060,7 @@ def _is_table(table) -> bool:
 
 
 def _ocr_with_grids(img: Image.Image, grids, langs: str, data: dict | None = None,
-                    check: CodeCheck | None = None) -> str:
+                    check: CodeCheck | None = None, seen: dict | None = None) -> str:
     """Text above, beside and below each table from one OCR pass of the page; tables cell by cell."""
     if data is None:
         data = _tesseract_data(img, langs)
@@ -1029,6 +1072,7 @@ def _ocr_with_grids(img: Image.Image, grids, langs: str, data: dict | None = Non
         if _is_table(table):
             found.append((table, rows, cols))
     boxes = [(cols[0], rows[0], cols[-1], rows[-1]) for _, rows, cols in found]
+    _add_missed(img, data, boxes, langs, seen)
     segments = [[] for _ in range(len(found) + 1)]   # words before table k (above or beside it), then the rest
     for i, t in enumerate(data['text']):
         if data['level'][i] != 5 or not t.strip():
@@ -1063,7 +1107,7 @@ def _read_sheet(cells: list[Image.Image], langs: str) -> list[tuple[str, bool]]:
         spans.append((y, y + p.height))
         y += p.height + 30
     try:
-        d = pytesseract.image_to_data(sheet, lang=langs, config='--psm 6 -c preserve_interword_spaces=1',
+        d = pytesseract.image_to_data(plain(sheet), lang=langs, config='--psm 6 -c preserve_interword_spaces=1',
                                       output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError as e:
         raise ConversionError(f'OCR failed: {e}') from e
@@ -1552,6 +1596,10 @@ def _convert_image(path, langs, max_pages, code_alphabet='auto') -> Result:
         parts.append(_ocr_image(frame, langs, check, seen=seen))
         res.ocr_pages += 1
         read = bool(parts[-1].strip())
+        if seen.get('lost'):
+            res.lost[i + 1] = seen['lost']
+        if seen.get('doubts'):
+            res.doubts[i + 1] = seen['doubts']
         res.checks.append((i + 1, parts[-1], seen.get('confidence') if read else None,
                            not read and look(ImageOps.exif_transpose(frame)) == 'blank', True))
     res.warnings += check.warnings()

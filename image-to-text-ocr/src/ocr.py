@@ -16,8 +16,9 @@ from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from . import tables as tb
 from .fields import best_fields, has_sums
 from .codes import CodeCheck
-from .contrast import few, is_text, look, marked_area, only_there, probe, stronger
-from .paper import back, find_paper, flatten, mean, sure_words
+from .contrast import few, is_text, look, marked_area, mean, only_there, plain, probe, stronger, sure_words
+from .missed import hopeless, names, read_missed
+from .paper import back, find_paper, flatten
 
 try:
     import pillow_heif
@@ -122,7 +123,7 @@ def prepare(img: Image.Image) -> Image.Image:
 
 def rotate_upright(img: Image.Image) -> tuple[Image.Image, int]:
     try:
-        osd = pytesseract.image_to_osd(img, output_type=pytesseract.Output.DICT)
+        osd = pytesseract.image_to_osd(plain(img), output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError:
         return img, 0  # too little text to detect orientation
     angle = int(osd.get('rotate', 0))
@@ -135,7 +136,7 @@ def rotation_hint(img: Image.Image, result: dict) -> str | None:
     if mean is not None and mean >= LOW_CONFIDENCE or result.get('_look'):      # nothing on the page tells its top
         return None
     try:
-        osd = pytesseract.image_to_osd(img, output_type=pytesseract.Output.DICT)
+        osd = pytesseract.image_to_osd(plain(img), output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError:
         return None
     if not int(osd.get('rotate', 0)) or float(osd.get('orientation_conf', 0)) < SURE_TURN:
@@ -201,7 +202,7 @@ def read_document(img: Image.Image, langs: str, words: list[dict], codes: list[d
 
 def _tess_data(img: Image.Image, langs: str, psm: str) -> dict:
     try:
-        return pytesseract.image_to_data(img, lang=langs, config=f'--psm {PSM.get(psm, 3)}',
+        return pytesseract.image_to_data(plain(img), lang=langs, config=f'--psm {PSM.get(psm, 3)}',
                                          output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError as e:
         raise OcrError(f'OCR failed: {str(e)[:200]}') from e
@@ -425,6 +426,10 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         done = state == 'blank' or box is not None and only_there(prepared, box)
         if box and not sure_words(data) and (place := _one_place(prepared, box, langs)):
             data, done = place, True
+        if not done and not is_photo(prepared):     # a photo has a better way: the sheet is cut out below
+            words_at = [(x, y, x + w, y + h) for t, x, y, w, h in zip(data['text'], data['left'], data['top'], data['width'],
+                                                                      data['height']) if (t or '').strip()]
+            done = hopeless(prepared, words_at, lambda crop: _tess_data(crop, langs, 'single-block'))
     if few(_words_text(data)) and not done:      # pale print or coloured paper: once more with the marks darkened
         strong = stronger(prepared)
         if is_text(_tess_data(probe(strong), langs, psm), _words_text(data)):
@@ -462,6 +467,9 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
             raise OcrError(f'OCR failed: {str(e)[:200]}') from e
     else:
         moved = None
+    doubts: list[str] = []
+    lost = read_missed(prepared, data, moved, boxes, lambda crop: _tess_data(crop, langs, 'single-block'), doubts) \
+        if psm == 'auto' and find_tables and not photo and (_words_text(data) or done) else []
     lines, word_list, blocks = {}, [], []
     for i, text in enumerate(data['text']):
         text = (text or '').strip()
@@ -529,7 +537,14 @@ def ocr(img: Image.Image, langs: str, psm: str = 'auto', words: bool = False, fi
         result['tables'] = table_rows
         result['_tables'] = whole
         result['markdown'] = '\n\n'.join(md_parts)
-    if notes := check.warnings():
+    notes = check.warnings()
+    if lost:
+        result['unreadAreas'] = [[round(v * scale) for v in area] for area in lost]
+        notes = [*notes, f'{len(lost)} place(s) on this page have lines of text that could not be read or were read with doubt, see "unreadAreas".']
+    if doubts:
+        result['doubtfulNumbers'] = list(dict.fromkeys(doubts))
+        notes = [*notes, f'check these numbers from pale lines: {names(doubts)}']
+    if notes:
         result['warnings'] = notes
     if reordered:
         result['languagesUsed'] = reordered.split('+')

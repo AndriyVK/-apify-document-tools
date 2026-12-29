@@ -68,6 +68,8 @@ def test_pale_page_is_read_with_more_contrast_or_named(tmp_path, monkeypatch):
     for conf, expected in ((90, (0, 1, 0)), (20, (1, 0, 1))):       # text; paper grain read as letters
         monkeypatch.setattr(conv, '_tesseract_data', lambda img, langs, c=conf: {
             'text': ['Текст', 'який', 'ледве', 'видно'], 'conf': [c] * 4})
+        # the sheet has strokes like letters, not words: the reading of single places is told the same answer
+        monkeypatch.setattr(conv, '_read_block', lambda crop, langs, c=conf: {'text': ['Текст', 'який'], 'conf': [c] * 2})
         r = conv.convert(str(f), '.pdf')
         assert (r.page_count, r.ocr_pages, len(r.warnings)) == expected and ('ледве' in r.markdown) == (conf == 90)
 

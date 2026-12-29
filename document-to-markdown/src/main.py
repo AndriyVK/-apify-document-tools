@@ -16,6 +16,8 @@ from apify import Actor
 
 from .convert import ConversionError, chunk_markdown, convert, detect_ext, extract_tables
 from .links import direct_url, file_name, google_busy, not_shared
+from .missed import names
+from .numbers import read_numbers
 from .pages import add_pages, badly_read, page_status
 from .report import Report, ReportError
 
@@ -107,6 +109,7 @@ async def main() -> None:
         max_pages = int(inp.get('maxPagesPerDocument') or 500)
         chunk_size = int(inp.get('chunkSize') or 0)
         include_tables = inp.get('includeTables', True)
+        parse_numbers = bool(inp.get('parseNumbers', False))
         password = inp.get('password') or None
         page_range = (inp.get('pageRange') or '').strip() or None
         remove_hf = bool(inp.get('removeHeadersFooters', False))
@@ -170,10 +173,18 @@ async def main() -> None:
                     report.page(url, page, status, conf, text)
                 if res.cut:
                     report.skipped(url, res.cut)
-                report.end_of_file(url, name or '')
                 for page, status in zip(res.pages, states):
                     page['status'] = status
                 weak = badly_read([{'page': c[0], 'confidence': c[2]} for c in checks], report.limit)
+                for page, areas in res.lost.items():
+                    report.unread_area(url, page, areas)
+                for page, numbers in res.doubts.items():
+                    report.check_numbers(url, page, numbers)
+                    res.warnings.append(('' if page is None else f'page {page}: ') + f'check these numbers from pale lines: {names(numbers)}')
+                report.end_of_file(url, name or '')
+                if res.lost:
+                    res.warnings.append('page(s) ' + ', '.join(map(str, list(res.lost)[:50]))
+                                        + ' have places with lines of text that could not be read or were read with doubt: look at them')
                 if weak:
                     res.warnings.append(weak)
                 item.update(fileName=name or None, format=ext.lstrip('.'), sourcePages=res.source_pages,
@@ -183,6 +194,8 @@ async def main() -> None:
                     item['pages'] = res.pages
                 if include_tables:
                     item['tables'] = extract_tables(md)
+                if parse_numbers:
+                    item['numbers'] = read_numbers(item.get('tables') or extract_tables(md))
                 if chunk_size > 0:
                     unsure = []
                     item['chunks'] = add_pages(chunk_markdown(md, chunk_size, res.starts, res.joined, unsure), md, res.starts)

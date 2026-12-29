@@ -133,6 +133,10 @@ async def main() -> None:
                             done += 1
                             read += 1
                             report.page(url, page, status, res['meanConfidence'], res['text'])
+                            if res.get('unreadAreas'):
+                                report.unread_area(url, page, len(res['unreadAreas']))
+                            if res.get('doubtfulNumbers'):
+                                report.check_numbers(url, page, res['doubtfulNumbers'])
                         await _save(store, key, pdf)
                         if left is not None and read >= left:
                             wanted = await asyncio.to_thread(count_pages, src, kind, pages)

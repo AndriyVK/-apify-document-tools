@@ -12,6 +12,7 @@ import numpy as np
 import pytesseract
 from PIL import Image, ImageFilter, ImageOps
 
+from .contrast import plain
 from .codes import TO_CYR, CodeCheck, fix_code_columns
 
 
@@ -44,14 +45,14 @@ _wordlists: dict[str, set[str]] = {}
 
 def _tesseract(img: Image.Image, langs: str, psm: int, extra: str = '') -> str:
     try:
-        return pytesseract.image_to_string(img, lang=langs, config=f'--psm {psm} {extra}'.strip())
+        return pytesseract.image_to_string(plain(img), lang=langs, config=f'--psm {psm} {extra}'.strip())
     except pytesseract.TesseractError as e:
         raise ConversionError(f'OCR failed: {e}') from e
 
 
 def _tesseract_data(img: Image.Image, langs: str) -> dict:
     try:
-        return pytesseract.image_to_data(img, lang=langs, config='--psm 3', output_type=pytesseract.Output.DICT)
+        return pytesseract.image_to_data(plain(img), lang=langs, config='--psm 3', output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError as e:
         raise ConversionError(f'OCR failed: {e}') from e
 
@@ -122,21 +123,34 @@ def _deskew(img: Image.Image) -> Image.Image:
     """Rotate by the angle (-3..3 deg) that makes text lines and rules sharpest in the row profile. A rough search on
     a small copy, then an exact one: at 0.1 deg a thin rule across the page already leaves its pixel row."""
     small = img.resize((max(1, img.width // 4), max(1, img.height // 4)), Image.BILINEAR)
-    best_angle, best_score = 0.0, -1.0
-    for tenth in range(-30, 31):
-        a = tenth / 10
-        ink = np.asarray(small.rotate(a, resample=Image.BILINEAR, fillcolor=255)) < GRID_DARK
-        prof = ink.sum(axis=1).astype(np.float64)
-        score = float(((prof[1:] - prof[:-1]) ** 2).sum())
-        if score > best_score:
-            best_angle, best_score = a, score
+    known = getattr(img, '_straightened', None)
+    if known is not None:           # rules were looked for first, words without rules after that
+        return known
+    scores: dict[int, float] = {}
+
+    def look_at(tenth: int) -> float:
+        if tenth not in scores:
+            ink = np.asarray(small.rotate(tenth / 10, resample=Image.BILINEAR, fillcolor=255)) < GRID_DARK
+            prof = ink.sum(axis=1).astype(np.float64)
+            scores[tenth] = float(((prof[1:] - prof[:-1]) ** 2).sum())
+        return scores[tenth]
+
+    for tenth in range(-30, 31, 2):         # every second angle, then the neighbours of the best ones
+        look_at(tenth)
+    for tenth in sorted(scores, key=scores.get, reverse=True)[:4]:
+        for near in (tenth - 1, tenth + 1):
+            if -30 <= near <= 30:
+                look_at(near)
+    best_angle = max(sorted(scores), key=scores.get) / 10
     exact = _exact_angle(img, best_angle)
     if abs(exact - best_angle) > 0.02 or not best_angle:
         best_angle = exact
     if abs(best_angle) < 0.03:
+        img._straightened = img
         return img
     straight = img.rotate(best_angle, resample=Image.BICUBIC, fillcolor=255)
     straight.info['deskew_angle'] = best_angle
+    img._straightened = straight
     return straight
 
 
@@ -259,7 +273,7 @@ def _read_sheet(cells: list[Image.Image], langs: str) -> list[tuple[str, bool]]:
         spans.append((y, y + p.height))
         y += p.height + 30
     try:
-        d = pytesseract.image_to_data(sheet, lang=langs, config='--psm 6 -c preserve_interword_spaces=1',
+        d = pytesseract.image_to_data(plain(sheet), lang=langs, config='--psm 6 -c preserve_interword_spaces=1',
                                       output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError as e:
         raise ConversionError(f'OCR failed: {e}') from e

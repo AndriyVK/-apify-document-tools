@@ -97,6 +97,14 @@
                 "type": "string",
                 "description": "Searchable PDF of the whole source file (only with searchablePdf)"
             },
+            "unreadAreas": {
+                "type": "array",
+                "description": "Places with lines of text that could not be read or were read with doubt: [x, y, width, height]"
+            },
+            "doubtfulNumbers": {
+                "type": "array",
+                "description": "Numbers from pale lines that may be read wrong: compare them with the picture (only when there are such)"
+            },
             "warnings": {
                 "type": "array",
                 "description": "What to check by eye, for example article codes that can be read in two alphabets (only when there is something)"

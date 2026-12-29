@@ -7,6 +7,9 @@ in bulk, with a download link for every file.
 - **Images → PDF.** One PDF per image, or all images merged into a single PDF.
 - **Image format conversion.** PNG, JPG, WebP, TIFF, GIF, BMP, HEIC/HEIF and AVIF in, PNG/JPG/WebP/TIFF out;
   multi-page TIFFs are split into frames; EXIF rotation is applied; optional downscaling.
+- **True colours of iPhone photos.** Photos in Display P3 are converted to sRGB for JPG, WebP and PDF, so they do not come out
+  paler; PNG and TIFF keep the colour profile.
+- **Private by default.** GPS coordinates and camera data of a photo are not copied.
 - **Share links work as they are:** Google Drive, Dropbox and GitHub links from the "Copy link" button (access
   "Anyone with the link") - no need to build a direct download URL.
 - **ZIP of everything** and per-file download links in the dataset.
@@ -42,6 +45,7 @@ in bulk, with a download link for every file.
 | `pages` | PDF pages to render, empty = all |
 | `quality` | JPG/WebP quality 10-100 |
 | `maxWidth` | Downscale wider images, 0 = keep size |
+| `keepDate` | Copy the date a photo was taken into the converted image, off by default. GPS coordinates are never copied |
 | `mergeImagesIntoOnePdf` | With `pdf` output: also return `merged.pdf` (free) |
 | `zipAll` | Also return `all-files.zip` (free) |
 

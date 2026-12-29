@@ -2,8 +2,6 @@
 table and the shadows, and often gives up on the whole page."""
 from __future__ import annotations
 
-import re
-
 import cv2
 import numpy as np
 from PIL import Image
@@ -62,13 +60,3 @@ def back(data: dict, matrix: np.ndarray) -> dict:
         out['left'][i], out['top'][i] = round(float(x0)), round(float(y0))
         out['width'][i], out['height'][i] = max(round(float(x1 - x0)), 1), max(round(float(y1 - y0)), 1)
     return out
-
-
-def sure_words(data: dict) -> int:
-    """Words and numbers of three characters and more that Tesseract is sure of."""
-    return sum(float(c) >= 70 and bool(re.search(r'[^\W_]{3,}', t or '')) for t, c in zip(data['text'], data['conf']))
-
-
-def mean(data: dict) -> float | None:
-    confs = [float(c) for t, c in zip(data['text'], data['conf']) if (t or '').strip() and float(c) >= 0]
-    return sum(confs) / len(confs) if confs else None

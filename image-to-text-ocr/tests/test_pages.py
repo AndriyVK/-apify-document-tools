@@ -126,3 +126,11 @@ def test_searchable_layer_does_not_double_words(tmp_path):
     pdf.add(1, img, 0, res['_layer'], 0)
     text = pdfium.PdfDocument(pdf.save())[0].get_textpage().get_text_bounded()
     assert sorted(words(text)) == sorted(words(' '.join(TEXT)))
+
+
+def test_a_photo_that_reads_badly_is_still_straightened(monkeypatch):
+    """Too blurred lines end the work on a scan, never on a photo: there the sheet is cut out first."""
+    from src import ocr as module
+    monkeypatch.setattr(module, 'hopeless', lambda *a: True)
+    res = ocr(on_table(sheet(), 1.2), 'eng')
+    assert set(words(' '.join(TEXT))) <= set(words(res['text']))

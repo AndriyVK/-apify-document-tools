@@ -11,6 +11,22 @@ FEW_CHARS = 20
 LONG_SIDE = 3508      # A4 at 300 dpi: a larger page is read no better, only longer
 
 
+def plain(img: Image.Image) -> Image.Image:
+    """The picture marked to be handed to Tesseract without compression: a PNG of a page takes 0.1 s to write for nothing."""
+    if getattr(img, 'mode', '') in ('L', 'RGB'):
+        img.format = 'PPM'      # not BMP: it carries a resolution, and Tesseract then reads differently
+    return img
+
+
+def uneven_light(img: Image.Image) -> bool:
+    """Paper lit from one side or lying on a table: a photo, not a scan (a scan has even light, 0.93 and more)."""
+    small = img.convert('L')
+    small.thumbnail((600, 600))
+    paper = np.asarray(small.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(8)))
+    dark, light = np.percentile(paper, (5, 95))
+    return bool(dark < 0.9 * light)
+
+
 def at_most(img: Image.Image, long_side: int) -> Image.Image:
     k = long_side / max(img.size)
     return img if k >= 1 else img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.BILINEAR)
@@ -38,6 +54,16 @@ def probe(strong: Image.Image) -> Image.Image:
 
 def few(text: str) -> bool:
     return len(re.findall(r'[^\W_]', text)) < FEW_CHARS
+
+
+def sure_words(data: dict) -> int:
+    """Words and numbers of three characters and more that Tesseract is sure of."""
+    return sum(float(c) >= 70 and bool(re.search(r'[^\W_]{3,}', t or '')) for t, c in zip(data['text'], data['conf']))
+
+
+def mean(data: dict) -> float | None:
+    confs = [float(c) for t, c in zip(data['text'], data['conf']) if (t or '').strip() and float(c) >= 0]
+    return sum(confs) / len(confs) if confs else None
 
 
 def is_text(data: dict, had: str = '') -> bool:

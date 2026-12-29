@@ -159,6 +159,12 @@
             "type": "boolean",
             "default": false,
             "description": "Finish the run as FAILED when the REPORT record has problems (unread or low-confidence pages, failed files, wrong words), so that CI or a workflow stops by itself. All results are saved first and charged as usual."
+        },
+        "parseNumbers": {
+            "title": "Values of numbers in tables",
+            "type": "boolean",
+            "default": false,
+            "description": "Also return the numbers of table cells as values. 1,234 can be a thousand or one point two: the column, the table and the document decide, and when they do not, the number is marked as ambiguous with both readings. The text of the cells is not changed."
         }
     },
     "required": [

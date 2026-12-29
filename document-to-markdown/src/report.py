@@ -69,6 +69,13 @@ class Report:
         if status in ('unread', 'low_confidence'):
             self._add(url=url, page=page, status=status, confidence=confidence, characters=len(text.strip()))
 
+    def unread_area(self, url: str, page: int | None, areas: int) -> None:
+        self._add(url=url, page=page, status='unread_area', areas=areas, message='lines of text were not read or were read with doubt')
+
+    def check_numbers(self, url: str, page: int | None, numbers: list[str]) -> None:
+        self._add(url=url, page=page, status='check_numbers', numbers=list(dict.fromkeys(numbers))[:50],
+                  message='numbers from pale lines that may be read wrong')
+
     def error(self, url: str, message: str) -> None:
         self.errors += 1
         self.texts = []

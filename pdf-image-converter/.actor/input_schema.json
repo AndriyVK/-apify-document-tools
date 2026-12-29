@@ -51,6 +51,12 @@
             "maximum": 20000,
             "default": 0
         },
+        "keepDate": {
+            "title": "Keep the date of photos",
+            "type": "boolean",
+            "description": "Copy the date and time a photo was taken into the converted image (not into PDF), so that albums sort it correctly. The place (GPS), camera and owner are never copied.",
+            "default": false
+        },
         "mergeImagesIntoOnePdf": {
             "title": "Merge images into one PDF",
             "type": "boolean",

@@ -88,6 +88,7 @@ Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/Andr
 
 ## Guides
 
+- [Convert Word to PDF in Python without Word, checked word by word on 102 files](https://andriyvk.github.io/word-to-pdf-python-without-word/)
 - [Word, Excel and PowerPoint to PDF/A by API for archives and e-filing](https://andriyvk.github.io/office-to-pdf-a-archive/)
 - [MCP server for document and media tools - OCR, PDF and audio tools for Claude or Cursor](https://andriyvk.github.io/mcp-document-tools-for-ai-agents/)
 

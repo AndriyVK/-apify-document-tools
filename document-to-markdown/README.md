@@ -49,6 +49,7 @@ cell's number format (`1,234.50`).
 | `ocrLanguages` | Languages expected in scans and images |
 | `codeAlphabet` | Alphabet of article codes in scanned tables: `auto`, `latin` or `cyrillic`; set it when you know it |
 | `includeTables` | Return tables as JSON rows (header first) |
+| `parseNumbers` | Also return the numbers of the tables as values, see [Numbers](#numbers). Off by default |
 | `chunkSize` | Characters per RAG chunk, `0` = no chunks. A long table is split between rows and every chunk repeats its header row |
 | `maxPagesPerDocument` | Pages beyond the limit are skipped and not charged |
 | `pageRange` | PDF pages to convert, e.g. `1-3, 5, 10-` (page 10 to the end); only these pages are charged |
@@ -87,6 +88,24 @@ For PDFs, every chunk has the pages where it begins and ends (`page`, `pageEnd`)
 A document that cannot be downloaded or read gets an `error` field instead and is **not charged**.
 Markdown longer than 4 million characters is stored in full in the run's key-value store (`markdownKey`).
 
+## Numbers
+
+`1,234` is a thousand in one country and one point two in another. With `parseNumbers` every number of a table comes with its text, its
+value and what decided:
+
+```json
+"numbers": [
+  { "table": 0, "row": 1, "column": 2, "text": "1.234,50", "value": 1234.5, "format": "1.234,56", "decidedBy": "cell" },
+  { "table": 0, "row": 2, "column": 2, "text": "1.234", "value": 1234, "format": "1.234,56", "decidedBy": "column" },
+  { "table": 1, "row": 1, "column": 0, "text": "1,234", "value": null, "ambiguous": true, "candidates": [1234, 1.234] }
+]
+```
+
+- The number itself decides when it can, then other numbers of the column, of the table and of the document (`decidedBy`).
+- When they do not agree or say nothing, there is no guess: `value` is `null` and `candidates` has both readings.
+- Dates, codes with leading zeros, phones and cells with other text are left out. The text in `markdown` and `tables` is never changed.
+- `row` and `column` are counted from 0 as in `tables`; the header row is left out.
+
 ## Check in CI
 
 Every run saves a record `REPORT` in its key-value store, so a script does not have to look through the pages:
@@ -101,6 +120,11 @@ Every run saves a record `REPORT` in its key-value store, so a script does not h
 
 - Problems are unread pages, pages with low confidence, files with an error, parts that were not processed (a limit of
   charge or of pages) and wrong words. A blank sheet is not a problem.
+- A place of a scan with lines of text that could not be read or were read with doubt (blurred, washed out) is the problem `unread_area` and a
+  warning. Faded lines beside clear text are read separately with their own contrast.
+- Rows of dots in contents and forms are not read as words, pale titles are read together with their page numbers.
+- Numbers from such lines that may be read wrong are listed in a warning (`check these numbers from pale lines: 40784,42`) and are the
+  problem `check_numbers`.
 - `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
   exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
 - `absentWords`: `["Refund"]` - a control that nothing is read where it is not written.

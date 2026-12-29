@@ -106,6 +106,7 @@ One item per image or PDF page:
 The status message of the run counts them: "OCR done: 8 image(s)/page(s) from 8 file(s), 1 without text but not blank,
 3 with low confidence, 1 blank, failed 0."
 
+Faded lines beside clear text are looked for and read separately with their own contrast.
 A photo of a receipt or a page on a table that reads badly is read again: the sheet of paper is found, cut out and
 straightened. Places of words (`bbox`) are always those of the original photo.
 
@@ -137,6 +138,11 @@ Every run saves a record `REPORT` in its key-value store, so a script does not h
 
 - Problems are unread pages, pages with low confidence, files with an error, parts that were not processed (a limit of
   charge or of pages) and wrong words. A blank sheet is not a problem.
+- Pages may also have `unreadAreas`: places with lines of text (blurred, washed out) that could not be read or were read with doubt, as `[x, y, width, height]`. In
+  the report this is the problem `unread_area`, so a lost paragraph beside clear text is seen too.
+- Rows of dots in contents and forms are not read as words, pale titles are read together with their page numbers.
+- Numbers from pale lines that may be read wrong stand in `doubtfulNumbers` and in a warning (`check these numbers from pale lines: 40784,42`),
+  in the report this is the problem `check_numbers`. The rest of the text stays as it was read.
 - `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
   exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
 - `absentWords`: `["Refund"]` - a control that nothing is read where it is not written.
