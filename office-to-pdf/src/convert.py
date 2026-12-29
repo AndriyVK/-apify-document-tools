@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from .changes import HIDDEN, may_have_changes, settle_docx, settle_odt
+from .changes import HIDDEN, NOT_HIDDEN, deleted_left, may_have_changes, settle_docx, settle_odt
 from .docx_rows import free_rows
 
 # Family -> LibreOffice PDF export filter
@@ -207,7 +207,14 @@ def convert_all(inputs: list[tuple[str, str]], outdir: str, *, pdfa: bool = Fals
     with tempfile.TemporaryDirectory() as workdir:
         for path, ext in inputs:
             notes[path] = _prepare(path, ext, show_changes)
-        results = _convert(inputs, _older(inputs, workdir, show_changes, notes), outdir, pdfa)
+        instead = _older(inputs, workdir, show_changes, notes)
+        results = _convert(inputs, instead, outdir, pdfa)
+        for path, result in results.items():
+            try:
+                if HIDDEN in notes[path] and isinstance(result, str) and deleted_left(instead.get(path, path), result):
+                    notes[path] = [NOT_HIDDEN if n == HIDDEN else n for n in notes[path]]
+            except Exception:  # noqa: BLE001 - the PDF itself is ready
+                pass
     for path, result in results.items() if pdfa else ():
         try:
             if isinstance(result, str) and drop_media(result):

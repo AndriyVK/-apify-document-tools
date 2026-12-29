@@ -4,7 +4,7 @@ import zipfile
 
 import pytest
 
-from src.changes import HIDDEN, SHOWN, may_have_changes
+from src.changes import HIDDEN, SHOWN, deleted_left, may_have_changes
 from src.convert import _prepare, _soffice, convert_all
 
 from tests.test_rows import NS, RELS, TYPES
@@ -124,6 +124,23 @@ def test_a_linked_field_with_two_values_is_named(tmp_path, title, kind, count):
         assert '"255-24"' in notes[0] and '"Lift service"' in notes[0] and text.count('Lift service') == 3
 
 
+@pytest.mark.parametrize('stored, printed_at', [('2026-12-20T16:00:00', '4:00 PM'), ('2026-12-20T16:00:00Z', '4:00 PM')])
+def test_the_hour_of_a_linked_date_stays(tmp_path, stored, printed_at):
+    name = 'http://example.com/props'
+    body = par(run('Due ') + f'<w:sdt><w:sdtPr><w:id w:val="5"/><w:dataBinding w:prefixMappings="xmlns:n=\'{name}\' " w:xpath="/n:P[1]/n:D[1]" '
+               'w:storeItemID="{55AF091B-3C7A-41E3-B477-F2FDAA23CFDA}"/><w:date w:fullDate="2026-12-20T16:00:00Z"><w:dateFormat w:val="M/d/yyyy h:mm am/pm"/>'
+               f'<w:lid w:val="en-US"/></w:date></w:sdtPr><w:sdtContent>{run("12/20/2026 4:00 PM")}</w:sdtContent></w:sdt>' + run(' sharp'))
+    path = docx(tmp_path / 'a.docx', body, extra={'customXml/item1.xml': f'<P xmlns="{name}"><D>{stored}</D></P>'})
+    with zipfile.ZipFile(path) as z:
+        before = z.read('word/document.xml')
+    assert b'dataBinding' in before
+    _prepare(path, '.docx')
+    with zipfile.ZipFile(path) as z:
+        assert b'dataBinding' not in z.read('word/document.xml')
+    text, notes = printed(path, '.docx', tmp_path)
+    assert printed_at in text and not notes
+
+
 def contents(heading, first=''):
     def mark(kind):
         return f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'
@@ -148,3 +165,58 @@ def test_other_contents_are_not_touched(tmp_path, heading, first):
     before = open(path, 'rb').read()
     _prepare(path, '.docx')
     assert open(path, 'rb').read() == before
+
+
+def looked(xml):
+    """The same text with records about its look, as Word saves an edited and reformatted document."""
+    now = f'<w:rPr><w:b/><w:rPrChange {BY}><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr>'
+    return xml.replace('<w:r><w:t', f'<w:r>{now}<w:t').replace('<w:r><w:delText', f'<w:r>{now}<w:delText')
+
+
+LOOKS = {
+    'run': looked(EDITED),
+    'one run': EDITED + looked(par(run('Bold now'))),
+    'empty record': EDITED + par(f'<w:r><w:rPr><w:b/><w:rPrChange {BY}/></w:rPr><w:t>Bold now</w:t></w:r>'),
+    'paragraph': EDITED + par(run('Centred now'), f'<w:pPr><w:jc w:val="center"/><w:pPrChange {BY}><w:pPr><w:jc w:val="left"/></w:pPr></w:pPrChange></w:pPr>'),
+    'table': EDITED.replace('<w:tblPr/>', f'<w:tblPr><w:jc w:val="center"/><w:tblPrChange {BY}><w:tblPr/></w:tblPrChange></w:tblPr>'),
+    'section': EDITED + f'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:sectPrChange {BY}><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:sectPrChange></w:sectPr>',
+    'deleted insertion': EDITED + par(run('Kept') + f'<w:ins {BY.replace("Editor", "Author")}>{gone("OLDTWICE")}</w:ins>') + par(run('Next')),
+}
+
+
+@pytest.mark.parametrize('name', LOOKS)
+@pytest.mark.parametrize('kind', ['docx', 'doc', 'odt'])
+def test_final_text_when_the_look_has_changed_too(tmp_path, name, kind):
+    path = docx(tmp_path / 'a.docx', LOOKS[name], SETTINGS[1])
+    if kind != 'docx':
+        _soffice([path], kind, str(tmp_path / 'src'))
+        path = str(tmp_path / 'src' / f'a.{kind}')
+    text, notes = printed(path, '.' + kind, tmp_path)
+    assert 'NEW200' in text and 'Added row' in text and 'OLD' not in text and 'GONE' not in text and notes == [HIDDEN]
+
+
+def test_own_insertion_deleted_again(tmp_path):
+    body = EDITED + par(run('Kept') + f'<w:ins {BY}>{gone("OLDTWICE")}{run("Second")}</w:ins>') + par(run('Next'), f'<w:pPr><w:rPr><w:ins {BY}/></w:rPr></w:pPr>')
+    text, notes = printed(docx(tmp_path / 'a.docx', body), '.docx', tmp_path)
+    assert 'KeptSecond' in text and 'Next' in text and 'OLD' not in text and notes == [HIDDEN]
+
+
+@pytest.mark.parametrize('look', ['', r'\crauth1\crdate1206651520'])
+def test_rtf_of_word(tmp_path, look):
+    path = tmp_path / 'a.rtf'
+    path.write_text(r'{\rtf1\ansi{\*\revtbl{Unknown;}{Editor;}}\pard Total {\b\deleted\revauthdel1\revdttmdel1206651520' + look
+                    + r' OLD100}{\b\revised\revauth1\revdttm1206651520' + look + r' NEW200} EUR\par}')
+    text, notes = printed(str(path), '.rtf', tmp_path)
+    assert 'Total NEW200 EUR' in text and 'OLD100' not in text and notes == [HIDDEN]
+
+
+@pytest.mark.parametrize('kind', ['docx', 'odt'])
+def test_deleted_text_that_was_printed_is_not_called_hidden(tmp_path, kind):
+    path = docx(tmp_path / 'a.docx', EDITED, SETTINGS[1])
+    if kind != 'docx':
+        _soffice([path], kind, str(tmp_path / 'src'))
+        path = str(tmp_path / 'src' / f'a.{kind}')
+    pdf = convert_all([(path, '.' + kind)], str(tmp_path / 'shown'), show_changes=True)[path]
+    assert deleted_left(path, pdf)
+    pdf = convert_all([(path, '.' + kind)], str(tmp_path / 'hidden'))[path]
+    assert not deleted_left(path, pdf)

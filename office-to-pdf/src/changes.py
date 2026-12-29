@@ -2,6 +2,7 @@
 inside its own heading. Only files that have one of these are rewritten; every other file stays as it is, byte for byte."""
 from __future__ import annotations
 
+import html
 import re
 import struct
 import zipfile
@@ -42,6 +43,24 @@ def _view(z: zipfile.ZipFile, show: bool) -> dict[str, bytes]:
     return {SETTINGS: b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:settings ' + NS + b'>' + tag + b'</w:settings>',
             rels: links.replace(b'</Relationships>', b'<Relationship Id="rIdView" Type="' + LINK + b'" Target="settings.xml"/></Relationships>'),
             '[Content_Types].xml': types.replace(b'</Types>', b'<Override PartName="/' + SETTINGS.encode() + b'" ContentType="' + KIND + b'"/></Types>')}
+
+
+# LibreOffice 26 stops hiding every deletion of the document when a changed text also has a record about its look: without such records the
+# last look stays as it is
+LOOK = re.compile(rb'<w:(\w+Change)\b(?:[^>]*/>|.*?</w:\1>)', re.S)
+# Insertions are accepted by taking their marks away: text inserted by one person and deleted by another would be printed otherwise
+ACCEPTED = re.compile(rb'</?w:(?:ins|moveTo)(?=[ >/])[^>]*>')
+LOOK_ODT = re.compile(rb'<text:format-change\b(?:[^>]*/>|.*?</text:format-change>)', re.S)
+EMPTY_ODT = re.compile(rb'<text:changed-region\b([^>]*)>\s*</text:changed-region>')
+
+
+def _no_look_odt(data: bytes) -> bytes:
+    """Content of an OpenDocument text without the records about changed look and their marks in the text."""
+    data = LOOK_ODT.sub(b'', data)
+    empty = {m[1] for r in EMPTY_ODT.finditer(data) for m in re.finditer(rb'(?:xml|text):id="([^"]+)"', r[1])}
+    data = EMPTY_ODT.sub(b'', data)
+    return re.sub(rb'<text:change(?:-start|-end)?\b[^>]*text:change-id="([^"]+)"[^>]*/>', lambda m: b'' if m[1] in empty else m[0], data) \
+        if empty else data
 
 
 PARAGRAPH = re.compile(rb'<w:p(?:>| [^>]*[^/]>)')
@@ -132,6 +151,20 @@ def _linked(data: bytes, roots) -> list[tuple[str, str]]:
     return out
 
 
+def _times(data: bytes, roots) -> bytes:
+    """A date with an hour, linked to a property: LibreOffice 26.8 prints 12:00 AM for any hour. The text Word saved on the page is printed
+    instead, when the property still holds the same moment."""
+    def field(m):
+        day = re.search(rb'<w:date\b[^>]*?w:fullDate="([\d-]+T(\d\d:\d\d))', m[0])
+        link = re.search(rb'<w:dataBinding\b[^>]*?/>', m[0])
+        if not day or not link or day[2] == b'00:00':
+            return m[0]
+        at = {k: html.unescape(v) for k, _, v in re.findall(r'w:(\w+)=(["\'])(.*?)\2', link[0].decode('utf-8', 'replace'))}
+        value = (_value(at.get('xpath', ''), at.get('prefixMappings', ''), roots()) or '').strip()
+        return m[0].replace(link[0], b'') if value[:16].encode() == day[1] else m[0]
+    return re.sub(rb'<w:sdtPr>.*?</w:sdtPr>', field, data, flags=re.S)
+
+
 def _short(s: str) -> str:
     return s if len(s) <= 60 else s[:57] + '...'
 
@@ -156,10 +189,13 @@ def settle_docx(path: str, dest: str, show: bool = False) -> tuple[bool, list[st
                     linked += _linked(data, roots)
                 except ElementTree.ParseError:
                     pass
+            new = data if show else ACCEPTED.sub(b'', LOOK.sub(b'', data))
             if info.filename.startswith('word/document'):
-                new = _contents(data)
-                if new != data:
-                    changed[info.filename] = new
+                new = _contents(new)
+            if b'<w:dataBinding' in new and b'<w:date ' in new:
+                new = _times(new, roots)
+            if new != data:
+                changed[info.filename] = new
         if tracked:
             changed.update(_view(z, show))
             warnings.append(SHOWN if show else HIDDEN)
@@ -179,24 +215,47 @@ def settle_docx(path: str, dest: str, show: bool = False) -> tuple[bool, list[st
 def settle_odt(path: str, dest: str, show: bool = False) -> tuple[bool, list[str]]:
     """The same for OpenDocument text; a copy only when the file has changes and its own view is the other one."""
     with zipfile.ZipFile(path) as z:
-        if 'content.xml' not in z.namelist() or not any(
-                b'<text:changed-region' in z.read(n) for n in ('content.xml', 'styles.xml') if n in z.namelist()):
+        parts = {n: z.read(n) for n in ('content.xml', 'styles.xml', 'settings.xml') if n in z.namelist()}
+        if 'content.xml' not in parts or not any(b'<text:changed-region' in parts.get(n, b'') for n in ('content.xml', 'styles.xml')):
             return False, []
         warnings = [SHOWN if show else HIDDEN]
         item = b'<config:config-item config:name="ShowRedlineChanges" config:type="boolean">'
-        data = z.read('settings.xml') if 'settings.xml' in z.namelist() else b''
+        data = parts.get('settings.xml', b'')
         new = re.sub(re.escape(item) + rb'\w+<', item + (b'true' if show else b'false') + b'<', data)
         if item not in data:
             group = rb'(<config:config-item-set config:name="ooo:configuration-settings">)'
             new, n = re.subn(group, lambda m: m[1] + item + (b'true' if show else b'false') + b'</config:config-item>', data, count=1)
             if not n:       # no place for the setting: LibreOffice prints the changes
                 return False, [SHOWN if show else NOT_HIDDEN]
-        if new == data:
+        changed = {'settings.xml': new}
+        if not show:
+            changed |= {n: _no_look_odt(parts[n]) for n in ('content.xml', 'styles.xml') if n in parts}
+        if all(parts[n] == v for n, v in changed.items()):
             return False, warnings
         with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as out:
             for info in z.infolist():
-                out.writestr(info, new if info.filename == 'settings.xml' else z.read(info))
+                out.writestr(info, changed.get(info.filename) or z.read(info))
     return True, warnings
+
+
+def _bare(data: bytes) -> str:
+    """The words of a piece of XML without tags and spaces."""
+    return ''.join(html.unescape(re.sub(rb'<[^>]+>', b'', data).decode('utf-8', 'replace')).split())
+
+
+def deleted_left(path: str, pdf: str) -> bool:
+    """Is a deleted text of this DOCX or OpenDocument file still on the pages? LibreOffice hides it, and each version does that its own way."""
+    with zipfile.ZipFile(path) as z:
+        data = b'\n'.join(z.read(n) for n in z.namelist() if PARTS.fullmatch(n) or n in ('content.xml', 'styles.xml'))
+    data = re.sub(rb'<office:change-info>.*?</office:change-info>', b'', data, flags=re.S)
+    gone = {_bare(m[0]) for m in re.finditer(rb'<w:del [^>]*[^/>]>.*?</w:del>|<text:deletion>.*?</text:deletion>', data, re.S)}
+    kept = _bare(re.sub(rb'<w:del [^>]*[^/>]>.*?</w:del>|<text:tracked-changes.*?</text:tracked-changes>', b' ', data, flags=re.S))
+    gone = {t for t in gone if len(t) >= 6 and t not in kept}
+    if not gone:
+        return False
+    from pypdf import PdfReader
+    pages = ''.join(''.join((p.extract_text() or '').split()) for p in PdfReader(pdf).pages)
+    return any(t in pages for t in gone)
 
 
 def may_have_changes(path: str, ext: str) -> bool:
