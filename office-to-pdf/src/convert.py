@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+from .docx_rows import free_rows
+
 # Family -> LibreOffice PDF export filter
 FAMILIES = {
     'writer': ('writer_pdf_Export', {'.doc', '.docx', '.docm', '.dot', '.dotx', '.odt', '.ott', '.rtf', '.txt',
@@ -94,11 +96,27 @@ def _soffice(paths: list[str], family: str, outdir: str, pdfa: bool, timeout: in
         shutil.rmtree(profile, ignore_errors=True)
 
 
+def _prepare(path: str, ext: str) -> None:
+    """Table rows LibreOffice would leave empty are freed before the conversion. On any trouble the file stays as it is."""
+    if ext not in ('.docx', '.docm', '.dotx'):
+        return
+    copy = path + '.fixed'
+    try:
+        if free_rows(path, copy):
+            os.replace(copy, path)
+    except Exception:  # noqa: BLE001 - an odd file is converted as before
+        pass
+    finally:
+        if os.path.exists(copy):
+            os.remove(copy)
+
+
 def convert_all(inputs: list[tuple[str, str]], outdir: str, *, pdfa: bool = False) -> dict[str, str | ConversionError]:
     """inputs: (path, ext) with unique base names. Returns path -> output PDF path or ConversionError."""
     results: dict[str, str | ConversionError] = {}
     groups: dict[str, list[str]] = {}
     for path, ext in inputs:
+        _prepare(path, ext)
         groups.setdefault(EXT_FAMILY[ext], []).append(path)
     for family, paths in groups.items():
         try:

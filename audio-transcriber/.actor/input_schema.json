@@ -75,6 +75,14 @@
             "description": "Also save SRT and VTT subtitle files with download links (free).",
             "default": true
         },
+        "maxSubtitleChars": {
+            "title": "Short subtitle lines",
+            "type": "integer",
+            "description": "Longest subtitle line in the SRT and VTT files, in characters (42 is usual for films). Longer ones are cut at punctuation or between words, the time follows the words. 0 = as recognised. The segments and the text are not changed.",
+            "minimum": 0,
+            "maximum": 200,
+            "default": 0
+        },
         "wordTimestamps": {
             "title": "Word timestamps",
             "type": "boolean",

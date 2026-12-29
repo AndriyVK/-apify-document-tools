@@ -275,7 +275,7 @@ def _fill_gaps(client, path: str, workdir: str, segments: list[dict], duration: 
 
 def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: str | None = None,
                prompt: str | None = None, max_minutes: int | None = None, media_seconds: float | None = None,
-               only: bool = False) -> dict:
+               only: bool = False, word_timestamps: bool = False) -> dict:
     """Returns {'text', 'segments', 'language', 'duration', 'minutes', 'truncated', 'model', 'gaps'}. media_seconds: the video's own
     length from the site; audio past it (a longer music track) is not transcribed."""
     duration = probe_duration(path)
@@ -285,13 +285,13 @@ def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: 
     if max_minutes is not None and duration > max_minutes * 60:
         duration, truncated = max_minutes * 60.0, True
     model = MODELS.get(quality, MODELS['accurate'])
-    segments, texts, detected = [], [], None
+    segments, texts, detected, all_words = [], [], None, []
     prompt = _prompt(prompt, language)
     words = _prompt_words(prompt)
     with httpx.Client(timeout=httpx.Timeout(300, connect=30)) as client:
         for chunk, offset in make_chunks(path, workdir, duration):
             tail = texts[-1][-200:] if texts else ''
-            ask = dict(model=model, only=only)
+            ask = dict(model=model, only=only, words=word_timestamps)
             try:
                 res = transcribe_chunk(client, chunk, language=language, prompt=(prompt + ' ' + tail).strip(), **ask)
                 if _echoed(res, words):          # the prompt came back instead of the speech: again without it
@@ -303,6 +303,10 @@ def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: 
                 duration, truncated, stopped = offset, True, str(e)
                 break
             used.append(res.get('model') or model)
+            for w in res.get('words') or []:
+                if offset + float(w.get('start', 0)) < duration and str(w.get('word', '')).strip():
+                    all_words.append({'start': round(offset + float(w['start']), 2), 'end': round(min(offset + float(w['end']), duration), 2),
+                                      'word': str(w['word']).strip()})
             detected = detected or res.get('language')
             texts.append((res.get('text') or '').strip())
             flickers = _flickers(res.get('segments') or [])
@@ -324,7 +328,8 @@ def transcribe(path: str, workdir: str, *, quality: str = 'accurate', language: 
     sound = 0.0 if segments else _sound_seconds(path, 0.0, duration)     # nothing found: silence or music
     return {'text': '\n'.join(t for t in texts if t), 'segments': segments, 'language': detected,
             'duration': round(duration, 2), 'minutes': max(1, math.ceil(duration / 60)), 'truncated': truncated,
-            'model': ' + '.join(dict.fromkeys(used)) or model, 'stopped': stopped, 'gaps': gaps, 'confidence': confidence, 'sound': sound}
+            'model': ' + '.join(dict.fromkeys(used)) or model, 'stopped': stopped, 'gaps': gaps, 'confidence': confidence, 'sound': sound,
+            'words': all_words}
 
 
 def _ts(seconds: float, sep: str) -> str:

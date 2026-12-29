@@ -20,7 +20,7 @@ Whisper large-v3 model - 99 languages, automatic language detection, files of an
 | **Price** | **$6 per 1,000 minutes** (36 cents an hour; $5 on Gold+), timestamps and SRT/VTT included | $6-28 per 1,000 minutes |
 | **Model** | Whisper **large-v3** - the most accurate Whisper model - for every file | Often smaller, cheaper models, or large-v3 only in a premium mode |
 | **Subtitles** | SRT + VTT + timestamped JSON segments in every run | Often text only, or subtitles as a paid extra |
-| **No API key** | Nothing to sign up for; pay per minute through Apify | Some ask for your own OpenAI / Groq key |
+| **No API key** | Nothing to sign up for; pay per minute through Apify | Some ask for your own key of a speech service |
 | **Beyond text** | Translation with subtitles in 21 languages, summary and action items, word timestamps, podcast RSS feeds - in one run | Separate tools or paid add-ons |
 | **Long files** | Hours-long recordings are split and stitched with continuous timestamps | Tools that send the file to a Whisper API in one request hit its 25 MB limit |
 
@@ -44,6 +44,7 @@ Whisper large-v3 model - 99 languages, automatic language detection, files of an
 | `crossCheck` | Recognise the audio again with the other model and list where the two disagree (see below). Each minute is charged twice |
 | `vocabulary` | Names and terms to spell correctly; Ukrainian city names (Kyiv, Lviv, Kharkiv…) are built in for `en`, `uk` and `ru`: as a hint when `language` is set, and with automatic detection a part where a name looks misheard is recognised again with the hint |
 | `subtitles` | Save SRT and VTT files (free) |
+| `maxSubtitleChars` | Longest line of the SRT and VTT files, e.g. `42`: longer ones are cut at punctuation or between words, with the time of the words. `0` = as recognised (free) |
 | `podcastFeeds`, `maxEpisodesPerFeed` | Podcast RSS feeds: the newest episodes are transcribed, with podcast and episode titles and dates |
 | `wordTimestamps` | Every word with its start and end time - for karaoke captions, search and editing (free) |
 | `translateTo` | Translate the transcript and the SRT/VTT subtitles into one of 21 languages (en, uk, ru, de, fr, es, pt, it, pl, nl, tr, cs, ro, sv, ar, hi, id, vi, zh, ja, ko). If the audio is already in that language, nothing is translated or charged (`translation.note` says so) |

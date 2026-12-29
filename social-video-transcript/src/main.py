@@ -12,6 +12,7 @@ import uuid
 from apify import Actor
 
 from .crosscheck import compare
+from .cues import short_cues
 from .fetch import FetchError, audio, captions, info, platform
 from .report import Report, ReportError, state, unclear_part
 from .speech import MODELS
@@ -123,6 +124,7 @@ async def main() -> None:
         use_captions = inp.get('useCaptions', True)
         max_minutes = int(inp.get('maxDurationMinutes') or 60)
         want_subs = inp.get('subtitles', True)
+        line_chars = int(inp.get('maxSubtitleChars') or 0) if want_subs else 0
         include_segments = inp.get('includeSegments', True)
         quality = inp.get('quality', 'accurate')
         cross_check = bool(inp.get('crossCheck'))
@@ -141,7 +143,7 @@ async def main() -> None:
             item = {'url': url, 'platform': plat}
             started = time.monotonic()
             charges = {}
-            checked, gaps, confidence, status, other = None, None, None, 'ok', None
+            checked, gaps, confidence, status, other, words = None, None, None, 'ok', None, None
             try:
                 data, proxy = await _metadata(url, plat, proxies)
                 duration = float(data.get('duration') or 0)
@@ -178,7 +180,8 @@ async def main() -> None:
                         res = await asyncio.to_thread(transcribe, path, tmp, quality=quality,
                                                       language=language, prompt=inp.get('vocabulary'),
                                                       max_minutes=left,
-                                                      media_seconds=duration or None)
+                                                      media_seconds=duration or None, word_timestamps=line_chars > 0)
+                        words = res.get('words')
                         segments, lang, source = res['segments'], _code(res['language']), 'speech-recognition'
                         gaps, confidence = res.get('gaps') or None, res['confidence']
                         status = state(segments, confidence, res['truncated'], res['sound'], report.limit)
@@ -256,6 +259,7 @@ async def main() -> None:
             if want_subs:
                 for suffix, segs in files:
                     holder = item if not suffix else item['translation']
+                    segs = short_cues(segs, line_chars, words if not suffix else None)
                     for ext, body, ctype in (('srt', to_srt(segs), 'application/x-subrip'),
                                              ('vtt', to_vtt(segs), 'text/vtt')):
                         key = f'{stem}{suffix}.{ext}'

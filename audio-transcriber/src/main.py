@@ -11,6 +11,7 @@ import httpx
 from apify import Actor
 
 from .crosscheck import compare
+from .cues import short_cues
 from .download import DownloadError, download
 from .podcast import FeedError, episodes
 from .report import Report, ReportError, state, unclear_part
@@ -59,6 +60,7 @@ async def main() -> None:
             return
         want_summary = bool(inp.get('summarize'))
         want_words = bool(inp.get('wordTimestamps'))
+        line_chars = int(inp.get('maxSubtitleChars') or 0) if inp.get('subtitles', True) else 0
         max_episodes = min(max(int(inp.get('maxEpisodesPerFeed') or 3), 1), 100)
         if not os.environ.get('GROQ_API_KEY') and os.environ.get('APIFY_IS_AT_HOME'):
             await Actor.fail(status_message='The Actor is not configured (speech service key missing). '
@@ -100,7 +102,8 @@ async def main() -> None:
                     try:
                         name, _ = await download(client, url, src)
                         res = await asyncio.to_thread(transcribe, src, tmp, quality=quality, language=language,
-                                                      prompt=prompt, max_minutes=left, word_timestamps=want_words)
+                                                      prompt=prompt, max_minutes=left,
+                                                      word_timestamps=want_words or line_chars > 0)
                     except (DownloadError, TranscriptionError, httpx.HTTPError) as e:
                         failed += 1
                         item.update(status='error', error=str(e) or type(e).__name__)
@@ -178,14 +181,16 @@ async def main() -> None:
                     item['warnings'] = warnings
                 if want_subs and res['segments']:
                     stem = _stem(name, idx)
-                    for ext, body, ctype in (('srt', to_srt(res['segments']), 'application/x-subrip'),
-                                             ('vtt', to_vtt(res['segments']), 'text/vtt')):
+                    cues = short_cues(res['segments'], line_chars, res.get('words'))
+                    for ext, body, ctype in (('srt', to_srt(cues), 'application/x-subrip'),
+                                             ('vtt', to_vtt(cues), 'text/vtt')):
                         key = f'{stem}.{ext}'
                         await store.set_value(key, body, content_type=f'{ctype}; charset=utf-8')
                         item[f'{ext}Url'] = await store.get_public_url(key)
                     if translated:
-                        for ext, body, ctype in ((f'{target}.srt', to_srt(translated), 'application/x-subrip'),
-                                                 (f'{target}.vtt', to_vtt(translated), 'text/vtt')):
+                        cues = short_cues(translated, line_chars)
+                        for ext, body, ctype in ((f'{target}.srt', to_srt(cues), 'application/x-subrip'),
+                                                 (f'{target}.vtt', to_vtt(cues), 'text/vtt')):
                             key = f'{stem}.{ext}'
                             await store.set_value(key, body, content_type=f'{ctype}; charset=utf-8')
                             item['translation'][ext.split('.')[-1] + 'Url'] = await store.get_public_url(key)

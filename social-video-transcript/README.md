@@ -49,6 +49,7 @@ Ukrainian. Recognition in Ukrainian is common; what is rare is translation into 
 | `quality` | `accurate` (Whisper large-v3, default) or `fast` (large-v3-turbo) - same price |
 | `crossCheck` | Speech recognition only: recognise the audio again with the other model and list where the two disagree (see below). Doubles the recognition price |
 | `subtitles` | Save SRT and VTT files (free) |
+| `maxSubtitleChars` | Longest line of the SRT and VTT files, e.g. `42`: longer ones are cut at punctuation or between words, with the time of the words. `0` = as recognised (free) |
 | `includeSegments` | Include timestamped segments, not only the full text |
 | `minConfidence` | Videos with a lower average confidence of recognition (0-100) get the status `low_confidence`; empty = 50 |
 | `expectedWords` / `absentWords` | Words that must, or must not, be in the transcript, see [Check in CI](#check-in-ci) |
