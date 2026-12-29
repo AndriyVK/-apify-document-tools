@@ -223,7 +223,7 @@
             "title": "Expected words",
             "type": "array",
             "editor": "json",
-            "description": "Words or phrases that must be in every file, for example [\"Total\", {\"word\": \"Invoice\", \"count\": 2, \"page\": 1, \"file\": \"scan.pdf\"}]. With count the number must be exact; page and file are optional. A mismatch is listed in the REPORT record."
+            "description": "Words or phrases that must be in every file, for example [\"Total\", {\"word\": \"Invoice\", \"count\": 2, \"page\": 1, \"file\": \"scan.pdf\"}]. With count the number must be exact; min and max, together or one of them, give a range; page and file are optional. A mismatch is listed in the REPORT record."
         },
         "absentWords": {
             "title": "Absent words",

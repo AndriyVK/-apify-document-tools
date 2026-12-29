@@ -312,6 +312,13 @@ def without_leaders(page: Image.Image, data: dict, read: Callable[[Image.Image, 
     if sum(bool(re.search(r'\d', again['text'][n])) for n in taken) >= 0.6 * len(taken):
         doubts += [again['text'][n].strip() for n in taken if re.search(r'[^\W\d]', again['text'][n])
                    and (float(again['conf'][n]) < SURE or re.search(r'\d', again['text'][n]))]
+    # '295.10' in a column of '12,30' is a comma read as a point
+    marks = [re.sub(r'\d', '', again['text'][n].strip()) if re.fullmatch(r'\d+[.,]\d\d', again['text'][n].strip()) else '' for n in values]
+    usual = max('.,', key=marks.count)
+    if marks.count(usual) >= max(5, 0.8 * len(values)):
+        for n, mark in zip(values, marks):
+            if mark and mark != usual:
+                again['text'][n] = again['text'][n].replace(mark, usual)
     # a whole number among prices with cents may have lost its point
     cents = [bool(re.search(r'[.,]\d', again['text'][n])) for n in values]
     if len(values) >= 4 and 0.6 * len(values) <= sum(cents) < len(values):

@@ -81,3 +81,54 @@ def test_numbers_unlike_their_column_are_named():
     check = CodeCheck()
     check.odd_numbers(prices, lambda r, c: True)
     assert check.numbers == []
+
+
+@pytest.mark.parametrize('dash', ['-', '\u2013', '\u2014'])
+def test_a_dash_in_a_cell_is_kept(dash):
+    img, step = Image.new('RGB', (1500, 1500), 'white'), 55
+    d, xs = ImageDraw.Draw(img), [80, 480, 730, 980, 1230]
+    want = [['Item', 'Quantity', 'Price', 'Total']] + [
+        [f'Bolt type {i}', str(i * 3 + 2), dash if i % 3 == 0 else f'{i * 7}.50', '' if i % 4 == 0 else f'{i * 21}.40'] for i in range(1, 24)]
+    for i in range(25):
+        d.line((xs[0], 100 + i * step, xs[-1], 100 + i * step), fill=0, width=2)
+    for x in xs:
+        d.line((x, 100, x, 100 + 24 * step), fill=0, width=2)
+    for i, row in enumerate(want):
+        for j, v in enumerate(row):
+            d.text((xs[j] + 12, 100 + i * step + 12), v, fill=20, font=ImageFont.truetype(FONT.path, 24))
+    got = ocr(img, 'eng')['tables'][0]
+    assert [[c.replace('-', dash) for c in row] for row in got] == want
+
+
+def test_a_hopeless_table_is_read_once_and_marked(monkeypatch):
+    calls = []
+    import src.tables as tables
+
+    def poor(cells, langs, confs=None):
+        calls.append(len(cells))
+        if confs is not None:
+            confs += [20.0] * len(cells)
+        return [('ae', True)] * len(cells)
+    monkeypatch.setattr(tables, '_read_sheet', poor)
+    check = CodeCheck()
+    crops = [[Image.new('L', (100, 40), 255)] * 10 for _ in range(12)]
+    tables._read_table(crops, 'eng', check)
+    assert len(calls) == 1 and check.shaky
+
+
+def test_a_point_among_commas_is_named():
+    check = CodeCheck()
+    check.odd_numbers([['Price']] + [[f'{i * 13},50'] for i in range(1, 12)] + [['295.10']], lambda r, c: True)
+    assert check.numbers == ['Price 295.10']
+
+
+@pytest.mark.parametrize('word', ['тасьма', 'склад', 'нитка', 'шт', 'од.', 'screw'])
+def test_a_capital_of_the_same_shape_is_told_by_its_height(word):
+    from src.tables import _capital
+    for size in (28, 40):
+        font = ImageFont.truetype(FONT.path, size)
+        for real in (word, word[0].upper() + word[1:]):
+            cell = Image.new('L', (400, 2 * size + 10), 250)
+            ImageDraw.Draw(cell).text((12, size // 2), real, fill=30, font=font)
+            assert _capital(cell, word) in (real, word)     # without other signs a capital may stay unnoticed
+            assert _capital(cell, word, True) in ((real,) if word != 'од.' else (real, word))

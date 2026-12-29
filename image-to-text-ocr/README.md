@@ -145,6 +145,7 @@ Every run saves a record `REPORT` in its key-value store, so a script does not h
   in the report this is the problem `check_numbers`. The rest of the text stays as it was read.
 - `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
   exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
+  When the exact number may vary, give a range: `{"word": "Total", "min": 3, "max": 5}`, or only one of the two.
 - `absentWords`: `["Refund"]` - a control that nothing is read where it is not written.
 - With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
   before that and are charged as usual.

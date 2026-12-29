@@ -154,7 +154,7 @@ class CodeCheck:
         """Cells of a column of numbers that are no numbers, are shorter or longer than all the others or were not read at all.
         `has_text(row, column)`: whether there is ink in a cell."""
         for c in range(len(table[0]) if len(table) >= 10 else 0):
-            column = {r: row[c] for r, row in enumerate(table)}
+            column = {r: row[c] for r, row in enumerate(table) if row[c] != '-'}
             digits = {r: re.sub(r'\D', '', t) for r, t in column.items() if re.fullmatch(r'[-+]?\d[\d\s.,]*%?', t)}
             filled = [r for r, t in column.items() if t and (r or r in digits)]
             if len(digits) < 8 or len(digits) < 0.8 * len(filled):
@@ -163,9 +163,13 @@ class CodeCheck:
             named = {n.split(' or ')[0] for n in self.numbers}
             whole = [len(digits[r]) for r in digits if not re.search(r'[.,%]', column[r])]
             usual = max(set(whole), key=whole.count) if whole else 0
+            marks = [re.sub(r'[\d\s]', '', column[r])[-1:] for r in digits if re.search(r'[.,]\d\d$', column[r])]
+            comma = max(',.', key=marks.count)
+            other = '.,'.replace(comma, '') if marks.count(comma) >= max(5, 0.8 * len(digits)) else None
             for r, text in column.items():
                 strange = text and r and r not in digits or r in digits and usual >= 3 and whole.count(usual) >= 0.85 * len(digits) \
-                    and not re.search(r'[.,%]', text) and len(digits[r]) != usual
+                    and not re.search(r'[.,%]', text) and len(digits[r]) != usual \
+                    or r in digits and other and re.search(re.escape(other) + r'\d\d$', text)
                 if strange and f'{head} {text}'.strip() not in named:
                     self.numbers.append(f'{head} {text}'.strip())
                 elif not text and has_text(r, c):

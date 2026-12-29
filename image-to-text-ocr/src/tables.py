@@ -263,6 +263,7 @@ def _to_straight(data: dict, img: Image.Image, straight: Image.Image) -> dict:
 
 
 TALLEST = 30_000
+HOPELESS = 45       # mean confidence of the cells
 
 
 def _read_sheet(cells: list[Image.Image], langs: str, confs: list[float] | None = None) -> list[tuple[str, bool]]:
@@ -315,13 +316,58 @@ def _has_text(cell: Image.Image) -> bool:
     return ink.size > 0 and int(ink.sum()) >= 40
 
 
+def _dash(cell: Image.Image) -> bool:
+    """A cell with nothing but a dash in its middle: Tesseract does not see it, and "no price" looks like a lost price."""
+    ink = np.asarray(cell.filter(ImageFilter.MedianFilter(3)))[3:-3, 3:-3] < 150
+    if ink.shape[0] < 12 or ink.shape[1] < 12:
+        return False
+    ys, xs = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
+    if not len(ys):
+        return False
+    high, wide = ys[-1] - ys[0] + 1, xs[-1] - xs[0] + 1
+    return bool(high <= 0.2 * ink.shape[0] and 2 * high <= wide <= min(0.5 * ink.shape[1], 1.5 * ink.shape[0])
+                and ink[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1].mean() > 0.7
+                and 0.25 * ink.shape[0] < (ys[0] + ys[-1]) / 2 < 0.8 * ink.shape[0] and xs[0] > 1 and xs[-1] < ink.shape[1] - 2)
+
+
+TWINS = set('вгґжзиклмнопстухцчшщэюяcosvwxz')     # small letters of the shape and without tails of their capitals
+
+
+def _capital(cell: Image.Image, text: str, expected: bool = False) -> str:
+    """'тасьма' for 'Тасьма': the shape of both letters is the same, only the height tells. Changed when the first letter is clearly
+    higher than the second one, which has no tail or stroke above the line; less is enough when a capital is `expected`."""
+    if len(text) < 2 or text[0] not in TWINS or text[1] not in TWINS | set('аеaemnru'):
+        return text
+    ink = np.asarray(cell)[4:-4, 4:-4] < 128
+    if not ink.any():
+        return text
+    dark = np.flatnonzero(ink.sum(axis=0) >= 1)
+    parts = np.split(dark, np.flatnonzero(np.diff(dark) > 1) + 1)
+    parts = [p for p in parts if ink[:, p[0]:p[-1] + 1].sum() >= 12]
+    if len(parts) < 2:
+        return text
+    (top, low), (top2, low2) = ((rows[0], rows[-1]) for rows in (np.flatnonzero(ink[:, p[0]:p[-1] + 1].any(axis=1)) for p in parts[:2]))
+    high, small = low - top + 1, low2 - top2 + 1
+    wide = parts[1][-1] - parts[1][0] + 1
+    if small >= (8 if expected else 11) and (1.17 if expected else 1.3) * small <= high <= 1.7 * small and abs(low - low2) <= 0.15 * small + 1 and wide <= 1.7 * small:
+        return text[0].upper() + text[1:]
+    return text
+
+
 def _read_table(crops, langs: str, check: CodeCheck | None = None) -> list[list[str]]:
     """All cells in one call; cells that look misread are read again in one call with scan specks filtered
     out, and only those still in doubt one by one."""
     flat = [c for row in crops for c in row]
     check = check or CodeCheck()
+    before = len(check.cell_confs)
     first = _read_sheet(flat, langs, check.cell_confs)
     texts = [t for t, _ in first]
+    confs, n = check.cell_confs[before:], len(crops[0])
+    if len(flat) >= 100 and confs and sum(confs) / len(confs) < HOPELESS and sum(bad for _, bad in first) >= 0.4 * sum(bool(t) for t in texts):
+        # too blurred: reading every cell three times more gives nothing and takes most of the time
+        check.cells += sum(map(bool, texts))
+        check.unsure += sum(map(bool, texts))
+        return [texts[r * n:(r + 1) * n] for r in range(len(crops))]
     doubt = [k for k, (text, bad) in enumerate(first) if bad or not text and _has_text(flat[k])]
     if doubt:
         again = _read_sheet([flat[k].filter(ImageFilter.MedianFilter(3)) for k in doubt], langs)
@@ -335,16 +381,27 @@ def _read_table(crops, langs: str, check: CodeCheck | None = None) -> list[list[
                 still.append(k)
         for k in still[:6]:   # rare: a few cells at most
             texts[k] = _read_cell(flat[k], langs) or texts[k]
-    n = len(crops[0])
     table = [texts[r * n:(r + 1) * n] for r in range(len(crops))]
     _even_thousands(table, crops, langs)
     for r, row in enumerate(table):
         for c, cell in enumerate(row):
             row[c] = _gap_thousands(crops[r][c], cell)
+    heads = [cell[0].isupper() for cell in table[0] if cell[:1].isalpha()]
+    for c, text in enumerate(table[0]):         # before the numbers are named by their columns
+        if text[:1].islower():
+            table[0][c] = _capital(flat[c], text, len(heads) >= 4 and sum(heads) >= 0.6 * len(heads))
     before = len(check.numbers)
     numbers = _check_numbers(table, crops, langs, check)
     marks, likely = [], set()
     _cyrillic_cells(table, crops, langs, marks, likely, check.alphabet, numbers)
+    first_words = [{row[c].split()[0] for row in table if row[c].strip()} for c in range(n)]
+    for k, cell in enumerate(flat):
+        text = table[k // n][k % n]
+        if k >= n and text[:1].islower():      # the same word has a capital in another row
+            word = text.split()[0]
+            table[k // n][k % n] = _capital(cell, text, word[0].upper() + word[1:] in first_words[k % n])
+        if len(table[k // n][k % n]) <= 4 and _dash(cell):       # a long one is read as 'ee'
+            table[k // n][k % n] = '-'
     check.odd_numbers(table, lambda r, c: _has_text(crops[r][c]))
     check.cells += sum(bool(cell) for row in table for cell in row)
     check.unsure += len(check.numbers) - before
