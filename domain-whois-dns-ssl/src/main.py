@@ -6,7 +6,7 @@ import asyncio
 import httpx
 from apify import Actor
 
-from .domain import DomainError, Rdap, dns_records, normalize, registrable, tls_certificate
+from .domain import DomainError, Rdap, dns_records, name_servers, normalize, registrable, something_found, tls_certificate
 
 EVENT_DOMAIN = 'domain'
 CONCURRENCY = 8
@@ -23,13 +23,20 @@ async def inspect(client: httpx.AsyncClient, rdap: Rdap, domain: str, do_whois: 
         try:
             item['registration'] = await rdap.lookup(reg_name)
         except (DomainError, httpx.HTTPError) as e:
+            item['registration'] = {'registered': None}
             warnings.append(f'registration: {e}')
+        if item['registration']['registered'] is False:     # a name with name servers is not free, whatever the registry says
+            servers = await name_servers(client, reg_name)
+            if servers:
+                item['registration']['registered'] = None
+                warnings.append(f'registration: the registry has no record of {reg_name}, but it has name servers in DNS '
+                                f'({", ".join(servers[:3])}): do not take it for free')
     if do_dns:
         try:
             item['dns'] = await dns_records(client, domain)
         except httpx.HTTPError as e:
             warnings.append(f'dns: {e}')
-    if do_ssl and (item.get('registration') or {}).get('registered', True):
+    if do_ssl and (item.get('registration') or {}).get('registered') is not False:
         item['ssl'] = await asyncio.to_thread(tls_certificate, domain)
         if not item['ssl'].get('reachable'):  # many sites answer only on www
             www = await asyncio.to_thread(tls_certificate, 'www.' + domain)
@@ -51,7 +58,7 @@ async def main() -> None:
         charging = Actor.get_charging_manager()
         sem = asyncio.Semaphore(CONCURRENCY)
         lock = asyncio.Lock()
-        counts = {'ok': 0, 'failed': 0, 'skipped': 0, 'in_flight': 0}
+        counts = {'ok': 0, 'failed': 0, 'skipped': 0, 'empty': 0, 'in_flight': 0}
         seen = set()
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10),
@@ -79,8 +86,11 @@ async def main() -> None:
                         item = await inspect(client, rdap, domain, do_whois, do_dns, do_ssl)
                         await Actor.push_data({'input': raw_domain, **item})
                         # One event per checked domain, after the result is saved
-                        await Actor.charge(EVENT_DOMAIN)
-                        counts['ok'] += 1
+                        if something_found(item):
+                            await Actor.charge(EVENT_DOMAIN)
+                            counts['ok'] += 1
+                        else:
+                            counts['empty'] += 1
                     finally:
                         counts['in_flight'] -= 1
 
@@ -88,4 +98,5 @@ async def main() -> None:
         if counts['skipped']:
             Actor.log.warning(f"Maximum charge per run reached, {counts['skipped']} domain(s) skipped.")
         await Actor.set_status_message(f"Checked {counts['ok']} domain(s), invalid {counts['failed']}, "
-                                       f"skipped {counts['skipped']}.")
+                                       f"skipped {counts['skipped']}"
+                                       + (f", no answer {counts['empty']} (not charged)." if counts['empty'] else '.'))

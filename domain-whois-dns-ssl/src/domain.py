@@ -15,15 +15,13 @@ from cryptography.x509.oid import ExtensionOID, NameOID
 RDAP_BOOTSTRAP = 'https://data.iana.org/rdap/dns.json'
 DOH = 'https://cloudflare-dns.com/dns-query'
 DNS_TYPES = ('A', 'AAAA', 'MX', 'NS', 'TXT', 'CNAME', 'CAA', 'SOA')
-WHOIS_FIELDS = {
-    'registrar': r'(?:Registrar|registrar|Sponsoring Registrar|registrar name)\s*:\s*(.+)',
-    'createdDate': r'(?:Creation Date|created|Registered on|Registration Time|Created On|domain_dateregistered)\s*:\s*(.+)',
-    'updatedDate': r'(?:Updated Date|changed|Last updated|modified|Last Modified)\s*:\s*(.+)',
-    'expiresDate': r'(?:Registry Expiry Date|Expiration Date|Expiry date|expires|paid-till|Expiration Time|Expiry Date)\s*:\s*(.+)',
-}
-NOT_FOUND = re.compile(r'no match|not found|no data found|no entries found|status:\s*free|is available|'
-                       r'domain not found|object does not exist|no object found', re.I)
-
+# registries that answer by RDAP but are not in the list of IANA: a taken name gives 200, a free one 404 (checked in December 2026)
+IDENTITY = 'https://rdap.identitydigital.services/rdap'
+EXTRA_RDAP = {'io': IDENTITY, 'ac': IDENTITY, 'sh': IDENTITY, 'me': IDENTITY, 'ch': 'https://rdap.nic.ch', 'li': 'https://rdap.nic.li',
+              'de': 'https://rdap.denic.de', 'us': 'https://rdap.nic.us', 'kz': 'https://rdap.nic.kz'}
+EXTRA_WHOIS = {'za': 'whois.registry.net.za'}       # IANA names no server for them
+WHOIS_QUERY = {'jp': '{}/e'}                        # in English
+PER_SERVER = 3      # requests to one registry at a time
 
 _PSL = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)  # bundled Public Suffix List snapshot, no network
 
@@ -56,22 +54,40 @@ class Rdap:
         self.client = client
         self.servers: dict[str, str] | None = None
         self.whois_servers: dict[str, str | None] = {}
+        self.turns: dict[str, asyncio.Semaphore] = {}
+        self.start = asyncio.Lock()
+
+    def _turn(self, server: str) -> asyncio.Semaphore:
+        host = re.sub(r'^https?://', '', server).split('/')[0]
+        return self.turns.setdefault(host, asyncio.Semaphore(PER_SERVER))
 
     async def _bootstrap(self) -> dict[str, str]:
-        if self.servers is None:
-            r = await self.client.get(RDAP_BOOTSTRAP)
-            r.raise_for_status()
-            self.servers = {tld: urls[0] for tlds, urls in r.json()['services'] for tld in tlds}
+        async with self.start:
+            if self.servers is None:
+                r = await self.client.get(RDAP_BOOTSTRAP)
+                r.raise_for_status()
+                self.servers = {**EXTRA_RDAP, **{tld: urls[0] for tlds, urls in r.json()['services'] for tld in tlds}}
         return self.servers
 
+    async def _ask(self, server: str, domain: str) -> httpx.Response:
+        """A registry that is asked too often says when to come back."""
+        for attempt in range(3):
+            async with self._turn(server):
+                r = await self.client.get(server.rstrip('/') + '/domain/' + domain,
+                                          headers={'Accept': 'application/rdap+json'}, follow_redirects=True)
+                if r.status_code != 429 or attempt == 2:
+                    break
+                after = r.headers.get('retry-after', '')
+                await asyncio.sleep(min(int(after) if after.isdigit() else 2 * (attempt + 1), 10))
+        return r
+
     async def lookup(self, domain: str) -> dict:
-        """Registration data; falls back to WHOIS for TLDs without RDAP (e.g. .io, .de)."""
+        """Registration data; falls back to WHOIS for TLDs without RDAP. `registered` is None when the registry did not tell."""
         tld = domain.rsplit('.', 1)[-1]
         server = (await self._bootstrap()).get(tld)
         if server:
             try:
-                r = await self.client.get(server.rstrip('/') + '/domain/' + domain,
-                                          headers={'Accept': 'application/rdap+json'}, follow_redirects=True)
+                r = await self._ask(server, domain)
                 if r.status_code == 404:
                     return {'registered': False, 'source': 'rdap'}
                 if r.status_code < 400:
@@ -82,15 +98,30 @@ class Rdap:
 
     async def whois(self, domain: str) -> dict:
         tld = domain.rsplit('.', 1)[-1]
-        if tld not in self.whois_servers:
-            text = await asyncio.to_thread(whois_query, 'whois.iana.org', tld)
-            m = re.search(r'^(?:refer|whois):\s*(\S+)', text, re.M)
-            self.whois_servers[tld] = m.group(1) if m else None
+        async with self._turn('whois.iana.org'):
+            if tld not in self.whois_servers:
+                text = await asyncio.to_thread(whois_query, 'whois.iana.org', tld)
+                self.whois_servers[tld] = whois_server(text) or EXTRA_WHOIS.get(tld)
         server = self.whois_servers[tld]
         if not server:
             raise DomainError(f'no RDAP or WHOIS service is known for .{tld}')
-        text = await asyncio.to_thread(whois_query, server, domain)
-        return {'source': 'whois', **parse_whois(text)}
+        for attempt in range(2):
+            async with self._turn(server):
+                text = await asyncio.to_thread(whois_query, server, WHOIS_QUERY.get(tld, '{}').format(domain))
+                res = parse_whois(text, domain)
+                if res['registered'] is not None or attempt or text.strip() and not LIMIT.search(text):
+                    break
+                await asyncio.sleep(5)      # asked too often
+        if res['registered'] is None:
+            said = next((ln.strip(' %#*') for ln in text.splitlines() if LIMIT.search(ln)), '') or ' '.join(text.split())[-150:]
+            raise DomainError(f'WHOIS server {server} did not tell whether the domain is registered: {said[:200] or "empty answer"}')
+        return {'source': 'whois', **res}
+
+
+def whois_server(text: str) -> str | None:
+    """The server named in an answer of IANA; the field may be empty."""
+    m = re.search(r'^(?:refer|whois):[ \t]*(\S+)', text, re.M)
+    return m.group(1) if m else None
 
 
 def _connect(host: str, port: int, timeout: float) -> socket.socket:
@@ -100,7 +131,7 @@ def _connect(host: str, port: int, timeout: float) -> socket.socket:
     except socket.gaierror as e:
         raise OSError(f'cannot resolve {host}') from e
     infos.sort(key=lambda i: i[0] != socket.AF_INET)
-    last = None
+    last = None     # the reason of the first address: a missing IPv6 route explains nothing
     for family, stype, proto, _, addr in infos:
         sock = socket.socket(family, stype, proto)
         sock.settimeout(timeout)
@@ -109,7 +140,7 @@ def _connect(host: str, port: int, timeout: float) -> socket.socket:
             return sock
         except OSError as e:
             sock.close()
-            last = e
+            last = last or e
     raise last or OSError(f'no address for {host}')
 
 
@@ -131,19 +162,24 @@ def whois_query(server: str, query: str, timeout: float = 15) -> str:
 
 
 
+_FORMATS = ('%Y-%m-%dT%H:%M:%SZ', '%Y-%m-%d', '%d-%b-%Y', '%Y-%b-%d', '%Y.%m.%d', '%d.%m.%Y', '%Y/%m/%d', '%d-%m-%Y', '%d/%m/%Y', '%Y%m%d',
+            '%a %b %d %Y', '%B %d %Y', '%b %d %Y', '%d %B %Y', '%d %b %Y')
+
+
 def _date(s: str | None) -> str | None:
+    """A date as registries write it -> 2027-02-28; None when it is no date ('Before 2001', 'not disclosed')."""
     if not s:
         return None
-    s = s.strip()
-    for fmt in ('%Y-%m-%dT%H:%M:%SZ', '%Y-%m-%dT%H:%M:%S.%fZ', '%Y-%m-%dT%H:%M:%S%z', '%Y-%m-%d %H:%M:%S',
-                '%Y-%m-%d', '%d-%b-%Y', '%Y.%m.%d', '%d.%m.%Y', '%Y/%m/%d', '%Y-%m-%dT%H:%M:%S'):
+    s = re.sub(r'\s+', ' ', re.sub(r'(?<=\d)\. (?=\d)', '.', s.strip())).rstrip('. ')
+    if m := re.match(r'\d{4}-\d{2}-\d{2}', s):
+        s = m.group(0)
+    s = re.sub(r'[ T]\d{1,2}:\d{2}.*$', '', s)      # the time
+    for fmt in _FORMATS:
         try:
-            d = dt.datetime.strptime(s.split(' (')[0][:32], fmt)
-            return d.date().isoformat()
+            return dt.datetime.strptime(s, fmt).date().isoformat()
         except ValueError:
             continue
-    m = re.search(r'\d{4}-\d{2}-\d{2}', s)
-    return m.group(0) if m else s[:40]
+    return None
 
 
 def _days_left(date: str | None) -> int | None:
@@ -184,18 +220,102 @@ def parse_rdap(d: dict) -> dict:
     }
 
 
-def parse_whois(text: str) -> dict:
-    if NOT_FOUND.search(text[:2000]) and not re.search(r'Creation Date|created:', text, re.I):
+KEYS = {
+    'domain': {'domain', 'domain name', 'domainname', 'ドメイン名'},
+    'registrar': {'registrar', 'registrar name', 'registrar-name', 'sponsoring registrar', 'authorized agency'},
+    'createdDate': {'creation date', 'created', 'created on', 'registered', 'registered on', 'registered date', 'registration date',
+                    'registration time', 'record created', 'domain created', 'domain record activated', 'domain name commencement date', 'assigned',
+                    'domain_dateregistered', '登録年月日'},
+    'updatedDate': {'updated date', 'changed', 'last updated', 'last updated on', 'last updated date', 'last update', 'modified',
+                    'last modified', 'updated', 'modification date', 'domain record last updated', '最終更新'},
+    'expiresDate': {'registry expiry date', 'registrar registration expiration date', 'expiration date', 'expiration time', 'expiry date',
+                    'expire date', 'expires', 'expires on', 'expire', 'paid-till', 'valid until', 'validity', 'domain expires', '有効期限'},
+    'status': {'domain status', 'status', 'state', 'registration status', 'domain state', 'domaintype', '状態'},
+    'nameservers': {'name server', 'name servers', 'nserver', 'nservers', 'nameserver', 'nameservers', 'dns', 'hostname', 'host name',
+                    'domain servers', 'domain nameservers', 'name server information', 'name servers information', 'ネームサーバ'},
+}
+FREE_STATUS = re.compile(r'(?:free|available|not registered|no object found)\b', re.I)
+TAKEN_STATUS = re.compile(r'(?:connect|ok|active|registered|not available|busy|delegated|client\w+|server\w+)\b', re.I)
+FREE = re.compile(r'\bno match|\bnot found\b|\bno data (?:was )?found|\bno entries found|\bno matching record|\bnothing found|object[ _]not[ _]found|'
+                  r'\b(?:does|do) not exist|\bno object found|\b(?:is|been) not registered|\bnot been registered|'
+                  r'\bis (?:available|free) for (?:registration|purchase)|\bis free\b|\bno information was found|^\s*available\s*$', re.I)
+LIMIT = re.compile(r'(?:limit|quota|rate|quer(?:y|ies)|requests?)\b.{0,40}\b(?:exceed|reached|not permitted|denied)|limit exceeded|too many|'
+                   r'try again later|blacklisted|access denied|not permitted', re.I)
+_HOST = re.compile(r'(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9])?\.)+[a-z][a-z0-9-]+\.?', re.I)
+
+
+def _whois_lines(text: str):
+    """(key, value) of every line: 'Key: value', 'Key......: value', '[Key] value', '** Key:'; a line without a key has None."""
+    for line in text.replace('\r', '').split('\n'):
+        if re.match(r'\s*(?:[%#]|>>>)', line):
+            continue
+        if m := re.match(r'\s*(?:[a-z]\.\s+)?\[([^\]]+)\]\s*(.*)$', line):
+            yield m.group(1).strip().lower(), m.group(2).strip()
+        elif m := re.match(r'[\s*]*([^:]{2,45}?)[.\s]*:(?!//)\s*(.*)$', line):
+            yield re.sub(r'\s+', ' ', m.group(1)).lower(), m.group(2).strip()
+        else:
+            yield None, line.strip()
+
+
+def parse_whois(text: str, domain: str = '') -> dict:
+    """What a registry says in its own words. Taken only with a fact (a date, a registrar, name servers, a status), free only when it is
+    said clearly; anything else, as a limit of requests, leaves `registered` None."""
+    lines = list(_whois_lines(text))
+    found: dict = {k: None for k in ('registrar', 'createdDate', 'updatedDate', 'expiresDate')}
+    names, status, servers = set(), [], set()
+    section = head = None
+    for n, (key, value) in enumerate(lines):
+        if key is None and not value:
+            section = None
+            continue
+        field = next((f for f, keys in KEYS.items() if (key or value.lower()) in keys), None)
+        if key is None and field is None or key and not field and section == 'nameservers' and _HOST.fullmatch(value.split(' ')[0] if value else ''):
+            if section == 'nameservers' and (m := _HOST.match(value)):
+                servers.add(m.group(0).lower().rstrip('.'))
+            continue
+        if key and not value:
+            head = key
+        if field == 'updatedDate' and head == 'whois' or key == 'state' and not TAKEN_STATUS.match(value) and not FREE_STATUS.match(value):
+            continue        # the time of the database; the state of an address
+        if field and not value or key is None:
+            section = field
+            if field == 'registrar' and not found['registrar']:     # its name stands on the lines below
+                below = []
+                for k, v in lines[n + 1:n + 12]:
+                    if not v and not k or k in KEYS['nameservers']:
+                        break
+                    below.append((k, v))
+                known = dict(reversed([(k, v) for k, v in below if k and v]))
+                found['registrar'] = next((known[k] for k in ('organization name', 'organization', 'organisation', 'name') if known.get(k)),
+                                          next((v for k, v in below if k is None and v), None))
+            continue
+        if section == 'nameservers' and field is None and _HOST.fullmatch(key or ''):
+            servers.add(key.lower())
+        if field == 'domain':
+            names.add(value.split()[0].lower().rstrip('.') if value else '')
+        elif field == 'registrar':
+            found['registrar'] = found['registrar'] or value[:200]
+        elif field == 'status':
+            status.append(re.sub(r'\s*(?:\(?https?://\S+|\(.*| - .*)$', '', value).strip()[:60])
+        elif field == 'nameservers':
+            host = value.split()[0].rstrip('.,').lower()
+            if _HOST.fullmatch(host) and host != domain:
+                servers.add(host)
+        elif field and not found[field]:
+            found[field] = _date(value)
+    if not found['expiresDate'] and (m := re.search(r'\bConnected \((\d{4}/\d\d/\d\d)\)', text)):      # .co.jp
+        found['expiresDate'] = _date(m.group(1))
+    status = [x for x in dict.fromkeys(status) if x][:10]
+    if any(FREE_STATUS.match(x) for x in status):
         return {'registered': False}
-    out = {'registered': True}
-    for key, pattern in WHOIS_FIELDS.items():
-        m = re.search(pattern, text, re.I)
-        out[key] = (_date(m.group(1)) if key.endswith('Date') else m.group(1).strip()[:200]) if m else None
-    out['daysUntilExpiry'] = _days_left(out.get('expiresDate'))
-    ns = re.findall(r'(?:Name Server|nserver|Nameservers?)\s*:\s*([a-z0-9.-]+)', text, re.I)
-    out['nameservers'] = sorted({n.lower().rstrip('.') for n in ns})
-    out['status'] = sorted(set(re.findall(r'(?:Domain Status|status)\s*:\s*([A-Za-z]+)', text)))[:10]
-    return out
+    if not (any(found.get(k) for k in ('registrar', 'createdDate', 'expiresDate')) or servers
+            or (not domain or domain in names) and names and any(TAKEN_STATUS.match(x) for x in status)):
+        if any(FREE.search(ln) for ln in text.splitlines()):
+            return {'registered': False}
+        return {'registered': None}
+    return {'registered': True, 'registrar': found['registrar'], 'createdDate': found['createdDate'], 'updatedDate': found['updatedDate'],
+            'expiresDate': found['expiresDate'], 'daysUntilExpiry': _days_left(found['expiresDate']),
+            'nameservers': sorted(servers), 'status': sorted(status)}
 
 
 async def dns_records(client: httpx.AsyncClient, domain: str, types=DNS_TYPES) -> dict:
@@ -220,6 +340,19 @@ async def dns_records(client: httpx.AsyncClient, domain: str, types=DNS_TYPES) -
     out['DMARC'] = next((t for t in out.pop('DMARC') if t.lower().startswith('v=dmarc1')), None)
     out['MX'] = sorted(out.get('MX', []), key=lambda m: int(m.split()[0]) if m.split()[0].isdigit() else 99)
     return out
+
+
+def something_found(item: dict) -> bool:
+    """Whether there is a result to pay for: a run whose only answer is "the registry did not tell" is free."""
+    return (item.get('registration') or {}).get('registered') is not None or 'dns' in item or bool((item.get('ssl') or {}).get('reachable'))
+
+
+async def name_servers(client: httpx.AsyncClient, domain: str) -> list[str]:
+    try:
+        r = await client.get(DOH, params={'name': domain, 'type': 'NS'}, headers={'Accept': 'application/dns-json'})
+        return sorted(a['data'].rstrip('.') for a in r.json().get('Answer', []) if a.get('type') == 2)
+    except (httpx.HTTPError, ValueError):
+        return []
 
 
 def tls_certificate(host: str, port: int = 443, timeout: float = 10) -> dict:
