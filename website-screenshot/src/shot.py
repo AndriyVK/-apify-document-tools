@@ -54,10 +54,14 @@ FOR_PAPER_JS = r"""
 (hideFloating) => {
   const H = innerHeight, W = innerWidth, root = document.documentElement, body = document.body;
   const grow = [root, body], out = [], once = [], set = (el, k, v) => el.style.setProperty(k, v, 'important');
+  // in its place, and still the frame for its own background: with 'static' that background would cover the page
+  const stay = el => { set(el, 'position', 'relative'); set(el, 'inset', 'auto'); };
   const all = body ? body.innerText.length : 0;
-  for (const el of document.querySelectorAll('body *')) {
+  // widgets keep their parts in a shadow tree, which an ordinary search does not enter
+  const deep = root => [...root.querySelectorAll('*')].flatMap(el => el.shadowRoot ? [el, ...deep(el.shadowRoot)] : [el]);
+  for (const el of body ? deep(body) : []) {
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
-    if (s.position === 'fixed' && r.height > H && all > 400 && (el.innerText || '').length > all * 0.5) { set(el, 'position', 'static'); grow.push(el); }
+    if (s.position === 'fixed' && r.height > H && all > 400 && (el.innerText || '').length > all * 0.5) { stay(el); grow.push(el); }
     else if (s.position === 'fixed' && s.display !== 'none' && r.width && r.height) (r.top <= 5 && r.height < H * 0.25 && r.width > W * 0.5 ? once : out).push(el);
     else if (s.position === 'sticky') once.push(el);
     else if (el.scrollHeight > el.clientHeight + 200 && el.clientHeight > H * 0.6 && el.clientWidth > W * 0.4 && /auto|scroll|hidden/.test(s.overflowY)) grow.push(el);
@@ -67,12 +71,18 @@ FOR_PAPER_JS = r"""
   }
   if (hideFloating) {
     for (const el of out) set(el, 'display', 'none');
-    for (const el of once) set(el, 'position', getComputedStyle(el).position === 'fixed' ? 'absolute' : 'static');
+    for (const el of once) if (getComputedStyle(el).position === 'fixed') set(el, 'position', 'absolute'); else stay(el);
   }
   // blocks around the one that scrolls are locked to the window too
   for (const el of [...grow]) for (let p = el && el.parentElement; p && p !== body; p = p.parentElement)
     if (p.clientHeight <= H * 1.05) grow.push(p);
   for (const el of new Set(grow)) if (el) { set(el, 'overflow', 'visible'); set(el, 'height', 'auto'); set(el, 'max-height', 'none'); }
+  // Chromium loses the height of nested flex blocks on paper, and the footer lands on the text: a wrapper with one block in sight needs no flex
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.getBoundingClientRect().height < H * 2 || !/flex|grid/.test(getComputedStyle(el).display)) continue;
+    const seen = [...el.children].filter(c => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+    if (seen.length < 2) set(el, 'display', 'block');
+  }
   return hideFloating ? out.length : 0;
 }
 """
@@ -89,7 +99,7 @@ def sheet_size(fmt: str, landscape: bool, margin: str) -> tuple[int, int]:
     return tuple(max(200, round((side - edges) * 96 / 25.4)) for side in (width, height))
 
 
-async def _for_paper(page: Page, sheet: tuple[int, int], hide: bool) -> int:
+async def _for_paper(page: Page, sheet: tuple[int, int], hide: bool, media: str = 'print') -> int:
     """The page is prepared at the size of the sheet: a site has other bars there than in a wide window, and its side panels are out of
     sight. The scripts of the page are stopped for that moment: they would rebuild it for a phone, and the window is wide again after it."""
     window = page.viewport_size
@@ -104,6 +114,9 @@ async def _for_paper(page: Page, sheet: tuple[int, int], hide: bool) -> int:
         await asyncio.sleep(0.1)
         await session.send('Emulation.setScriptExecutionDisabled', {'value': False})
         await session.detach()
+        # the end of the session drops the media too; the same value is not sent twice, so another one goes first
+        await page.emulate_media(media='print' if media == 'screen' else 'screen')
+        await page.emulate_media(media=media)
 
 
 BLOCK_TITLES = re.compile(r'^(?:just a moment|attention required|access (?:to this page has been )?denied|are you a (?:human|robot)|'
@@ -207,7 +220,8 @@ async def _take(page, target: dict, opts: dict, status: int | None, answers: dic
     if fmt == 'pdf':
         await page.emulate_media(media='screen' if opts['pdfScreenMedia'] else 'print')
         if 'url' in target:         # own HTML is printed as it is written: its floating header may be meant for every sheet
-            hidden += await _for_paper(page, sheet_size(opts['pdfFormat'], opts['pdfLandscape'], opts['pdfMargin']), opts['hideBanners'])
+            hidden += await _for_paper(page, sheet_size(opts['pdfFormat'], opts['pdfLandscape'], opts['pdfMargin']),
+                                       opts['hideBanners'], 'screen' if opts['pdfScreenMedia'] else 'print')
         margin = opts['pdfMargin']
         numbers = {'display_header_footer': True, 'header_template': '<span></span>', 'footer_template': PAGE_NUMBERS} \
             if opts['pdfPageNumbers'] else {}

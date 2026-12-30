@@ -47,6 +47,15 @@ PAGES = {
     '/panel.html': '<style>#side{position:sticky;top:0;width:300px;float:left} @media (max-width:1000px){#side{position:fixed;top:0;bottom:0;'
         'left:0;margin-left:-350px;float:none}}</style><body style="margin:0"><div id="side">SIDEPANEL</div>'
         + ''.join(f'<p style="height:60px;text-align:right">Paragraph{n} RIGHTEDGE</p>' for n in range(80)) + '</body>',
+    '/look.html': '<style>@media screen{#p{display:none}} @media print{#s{display:none}}</style><body><p id="s">SCREENLOOK</p><p id="p">PRINTLOOK</p></body>',
+    '/header.html': '<style>header{position:sticky;top:0;height:50px} header::before{content:"";position:absolute;inset:0;z-index:-1;background:#70f}</style>'
+        '<body style="margin:0"><header>STICKYHEAD</header>' + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(80)) + '</body>',
+    '/shadow.html': '<body style="margin:0"><div id="host"></div>' + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(80))
+        + '<script>host.attachShadow({mode: "open"}).innerHTML = "<div style=position:fixed;bottom:0;right:0;width:200px;height:40px>SHADOWBAR</div>"</script></body>',
+    '/flex.html': '<style>.f{display:flex;flex:1 1 auto} .c{flex-direction:column} main{min-width:0}</style><body style="margin:0;display:flex;flex-direction:column;'
+        'min-height:100vh"><div class="f"><div class="f"><main class="f c"><div class="f"><div class="f c"><article>'
+        + ''.join(f'<p style="height:60px">Paragraph{n}</p><div style="height:350px;break-inside:avoid;background:#0a0">PICTURE</div>' for n in range(40))
+        + '</article></div></div></main></div></div><footer style="height:80px">LASTFOOTER</footer></body>',
     '/tall.html': '<body style="margin:0"><div style="overflow:auto">' + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(200)) + '</div></body>',
     '/code.html': '<body style="margin:0"><pre style="display:flex;overflow:auto"><code style="flex-shrink:0;white-space:pre;display:block">'
         + 'word ' * 100 + 'ENDOFLINE</code></pre></body>',
@@ -154,6 +163,19 @@ async def main():
         check('a bar of the narrow window is left out', 'NARROWBAR' not in ''.join(t) and 'PHONE' not in ''.join(t) and all(f'Paragraph{n}' in ''.join(t) for n in range(80)), f'{len(t)} pages')
         t = words(await shot({'url': base + '/panel.html'}, PDF))
         check('a side panel does not push the text off the sheet', ''.join(t).count('RIGHTEDGE') == 80 and len(t) <= 7, f'{len(t)} pages')
+        for screen, there, away in ((False, 'PRINTLOOK', 'SCREENLOOK'), (True, 'SCREENLOOK', 'PRINTLOOK')):
+            t = ''.join(words(await shot({'url': base + '/look.html'}, {**PDF, 'pdfScreenMedia': screen})))
+            check('look of the page: ' + there, there in t and away not in t, t.strip())
+        r = await shot({'url': base + '/header.html'}, PDF)
+        dot = pdfium.PdfDocument(r['data'])[0].render(scale=1).to_pil().convert('RGB').getpixel((300, 500))
+        check('background of a sticky header stays in it', dot == (255, 255, 255) and ''.join(words(r)).count('STICKYHEAD') == 1, str(dot))
+        t = words(await shot({'url': base + '/shadow.html'}, PDF))
+        check('a floating bar in a shadow tree is left out', 'SHADOWBAR' not in ''.join(t) and 'Paragraph79' in ''.join(t))
+        r = await shot({'url': base + '/flex.html'}, PDF)
+        doc = pdfium.PdfDocument(r['data'])
+        text = [p.get_textpage() for p in doc]
+        tops = [(n, t.get_charbox(t.search(w).get_next()[0])[3]) for w in ('Paragraph39', 'LASTFOOTER') for n, t in enumerate(text) if w in t.get_text_range()]
+        check('the footer comes after a long flex block', len(tops) == 2 and (tops[1][0] > tops[0][0] or tops[1][1] < tops[0][1] - 250), str(tops))
         t = words(await shot({'url': base + '/tall.html'}, PDF))
         check('a tall block that may scroll is printed to its end', all(f'Paragraph{n}' in ''.join(t) for n in range(200)), f'{len(t)} pages')
         for size in ({}, {'pdfFormat': 'Letter'}, {'pdfFormat': 'A5', 'pdfMargin': '20mm'}, {'pdfFormat': 'A3', 'pdfLandscape': True}, {'pdfScreenMedia': True}):
