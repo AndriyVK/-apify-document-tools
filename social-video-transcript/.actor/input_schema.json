@@ -151,7 +151,7 @@
             "title": "Expected words",
             "type": "array",
             "editor": "json",
-            "description": "Words or phrases that must be in every transcript, for example [\"invoice\", {\"word\": \"contract\", \"count\": 2, \"file\": \"call-1\"}]. With count the number must be exact; file is a part of the URL, name or title. A mismatch is listed in the REPORT record."
+            "description": "Words or phrases that must be in every transcript, for example [\"invoice\", {\"word\": \"contract\", \"count\": 2, \"file\": \"call-1\"}]. With count the number must be exact; min and max, together or one of them, give a range; file is a part of the URL, name or title. A mismatch is listed in the REPORT record."
         },
         "absentWords": {
             "title": "Absent words",

@@ -57,3 +57,11 @@ def test_brands_in_latin_letters_stay():
     for brand in ('HP', 'POCO', 'TOTO', 'MEXX', 'BMX', 'XEROX', 'TCHIBO', 'COOPER'):
         text = f'Принтер {brand} синій, ціна 100 грн'
         assert _fix_lookalikes(text, 'eng+ukr') == text
+
+
+def test_the_first_price_of_a_list_without_a_heading():
+    table = [['Wool', '88,10'], ['Hook', '12,50'], ['Thread', '7,05'], ['Canvas', '120,00']]
+    assert [n['value'] for n in read_numbers([table])] == [88.1, 12.5, 7.05, 120]
+    assert [n['row'] for n in read_numbers([[['Year', '2024'], *table]])] == [1, 2, 3, 4]        # a year is a heading
+    assert [n['row'] for n in read_numbers([[['Item', 'Price'], *table]])] == [1, 2, 3, 4]
+    assert read_numbers([[]]) == []

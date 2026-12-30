@@ -101,6 +101,7 @@ value and what decided:
 ]
 ```
 
+- The heading of a table is left out; in a list without a heading the first price is a number like the others.
 - The number itself decides when it can, then other numbers of the column, of the table and of the document (`decidedBy`).
 - When they do not agree or say nothing, there is no guess: `value` is `null` and `candidates` has both readings.
 - Dates, codes with leading zeros, phones and cells with other text are left out. The text in `markdown` and `tables` is never changed.
@@ -128,6 +129,7 @@ Every run saves a record `REPORT` in its key-value store, so a script does not h
   problem `check_numbers`.
 - `expectedWords`: `["Total", {"word": "Invoice", "count": 2, "page": 1, "file": "scan.pdf"}]`. With `count` the number must be
   exact, so words read twice are noticed too; `page` and `file` (a part of the URL or of the name) are optional.
+  When the exact number may vary, give a range: `{"word": "Total", "min": 3, "max": 5}`, or only one of the two.
 - `absentWords`: `["Refund"]` - a control that nothing is read where it is not written.
 - With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
   before that and are charged as usual.

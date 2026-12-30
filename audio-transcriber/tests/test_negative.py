@@ -75,3 +75,24 @@ def test_a_noticeable_unclear_part_is_named():
 def test_the_report_is_saved_only_when_asked_for():
     assert not Report({}).wanted and not Report({'failOnProblems': False, 'absentWords': [], 'expectedWords': None}).wanted
     assert all(Report(i).wanted for i in ({'minConfidence': 50}, {'absentWords': ['a']}, {'expectedWords': ['a']}, {'failOnProblems': True}))
+
+
+@pytest.mark.parametrize('rule,right,expected', [
+    ({'min': 3, 'max': 5}, (3, 4, 5), '3-5'), ({'min': 3}, (3, 4, 5, 6), 'at least 3'), ({'max': 5}, (0, 2, 3, 4, 5), 'at most 5'),
+    ({'min': 3, 'max': 3}, (3,), 3), ({'count': 3}, (3,), 3), ({'count': 0}, (0,), 0), ({'max': 0}, (0,), 'at most 0'), ({}, (2, 3, 4, 5, 6), 'at least 1')])
+@pytest.mark.parametrize('found', [0, 2, 3, 4, 5, 6])
+def test_a_range_of_expected_words(rule, right, expected, found):
+    r = Report({'expectedWords': [{'word': 'Total', **rule}]})
+    r.file('a.mp3', 'ok', 90.0, 'Total ' * found)
+    got = [(p['status'], p['expected'], p['found']) for p in r.result()['problems']]
+    if found in right:
+        assert got == [] and r.result()['passed']
+    else:
+        assert got == [('word_count', expected, found)]
+
+
+@pytest.mark.parametrize('rule,message', [({'count': 3, 'min': 1}, 'together'), ({'count': 3, 'max': 5}, 'together'), ({'min': 5, 'max': 3}, 'greater'),
+                                          ({'min': -1}, 'whole'), ({'max': 2.5}, 'whole'), ({'min': True}, 'whole'), ({'max': '5'}, 'whole')])
+def test_a_wrong_range_is_named(rule, message):
+    with pytest.raises(ReportError, match=message):
+        Report({'expectedWords': [{'word': 'Total', **rule}]})

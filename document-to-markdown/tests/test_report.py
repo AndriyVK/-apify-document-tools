@@ -42,3 +42,25 @@ def test_bad_input_and_defaults():
             Report({'expectedWords': bad})
     r = Report({})
     assert r.fail is False and r.limit == 60 and r.result()['passed'] is True and r.result()['minConfidence'] == 60
+
+
+@pytest.mark.parametrize('rule,right,expected', [
+    ({'min': 3, 'max': 5}, (3, 4, 5), '3-5'), ({'min': 3}, (3, 4, 5, 6), 'at least 3'), ({'max': 5}, (0, 2, 3, 4, 5), 'at most 5'),
+    ({'min': 3, 'max': 3}, (3,), 3), ({'count': 3}, (3,), 3), ({'count': 0}, (0,), 0), ({'max': 0}, (0,), 'at most 0'), ({}, (2, 3, 4, 5, 6), 'at least 1')])
+@pytest.mark.parametrize('found', [0, 2, 3, 4, 5, 6])
+def test_a_range_of_expected_words(rule, right, expected, found):
+    r = Report({'expectedWords': [{'word': 'Total', **rule}]})
+    r.page('a.pdf', 1, 'ok', 90.0, 'Total ' * found)
+    r.end_of_file('a.pdf')
+    got = [(p['status'], p['expected'], p['found']) for p in r.result()['problems']]
+    if found in right:
+        assert got == [] and r.result()['passed']
+    else:
+        assert got == [('word_count', expected, found)]
+
+
+@pytest.mark.parametrize('rule,message', [({'count': 3, 'min': 1}, 'together'), ({'count': 3, 'max': 5}, 'together'), ({'min': 5, 'max': 3}, 'greater'),
+                                          ({'min': -1}, 'whole'), ({'max': 2.5}, 'whole'), ({'min': True}, 'whole'), ({'max': '5'}, 'whole')])
+def test_a_wrong_range_is_named(rule, message):
+    with pytest.raises(ReportError, match=message):
+        Report({'expectedWords': [{'word': 'Total', **rule}]})

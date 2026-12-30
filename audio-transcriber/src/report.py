@@ -25,18 +25,37 @@ def count_words(text: str, word: str) -> int:
     return len(re.findall(r'(?<!\w)' + r'\s+'.join(parts) + r'(?!\w)', text, re.I)) if parts else 0
 
 
+def wanted_number(rule: dict) -> tuple[int, float, int | str]:
+    """The least and the most times a word may be found, and how that is written in the report."""
+    if 'count' in rule:
+        return rule['count'], rule['count'], rule['count']
+    least, most = rule.get('min'), rule.get('max')
+    if least is None and most is None:
+        return 1, float('inf'), 'at least 1'
+    if most is None:
+        return least, float('inf'), f'at least {least}'
+    if least is None:
+        return 0, most, f'at most {most}'
+    return least, most, least if least == most else f'{least}-{most}'
+
+
 def parse_expected(items) -> list[dict]:
-    """'invoice' or {"word": "invoice", "count": 3, "file": "part of the URL, name or title"}."""
+    """'invoice' or {"word": "invoice", "count": 3, "file": "part of the URL, name or title"}; "min" and "max" instead of "count"."""
     out = []
     for item in items or []:
         item = {'word': item} if isinstance(item, (str, int, float)) else item
         if not isinstance(item, dict) or not _phrase(item.get('word') or ''):
             raise ReportError('"expectedWords": every item is a word or an object with "word"')
         rule = {'word': _phrase(item['word'])}
-        if item.get('count') is not None:
-            if isinstance(item['count'], bool) or not isinstance(item['count'], int) or item['count'] < 0:
-                raise ReportError(f'"expectedWords": "count" of "{rule["word"]}" is not a whole number')
-            rule['count'] = item['count']
+        for k in ('count', 'min', 'max'):
+            if item.get(k) is not None:
+                if isinstance(item[k], bool) or not isinstance(item[k], int) or item[k] < 0:
+                    raise ReportError(f'"expectedWords": "{k}" of "{rule["word"]}" is not a whole number')
+                rule[k] = item[k]
+        if 'count' in rule and ('min' in rule or 'max' in rule):
+            raise ReportError(f'"expectedWords": "{rule["word"]}" has "count" together with "min" or "max"; "count" is an exact number')
+        if rule.get('min', 0) > rule.get('max', rule.get('min', 0)):
+            raise ReportError(f'"expectedWords": "min" of "{rule["word"]}" is greater than "max"')
         if item.get('file'):
             rule['file'] = str(item['file'])
         out.append(rule)
@@ -89,10 +108,9 @@ class Report:
             if 'file' in rule and rule['file'].lower() not in f'{url}\n{name}'.lower():
                 continue
             self.used.add(n)
-            got, want = count_words(text, rule['word']), rule.get('count')
-            if got != want if want is not None else not got:
-                self._add(url=url, status='word_count', word=rule['word'],
-                          expected=want if want is not None else 'at least 1', found=got)
+            got, (least, most, wanted) = count_words(text, rule['word']), wanted_number(rule)
+            if not least <= got <= most:
+                self._add(url=url, status='word_count', word=rule['word'], expected=wanted, found=got)
         for word in self.absent:
             if got := count_words(text, word):
                 self._add(url=url, status='unexpected_word', word=word, expected=0, found=got)

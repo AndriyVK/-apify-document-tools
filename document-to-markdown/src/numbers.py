@@ -65,12 +65,27 @@ def _only(styles: list[str]) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+def _no_header(table: list[list[str]]) -> bool:
+    """Whether the first row is a row like the others: a list without a heading has its first price there. Years are a heading."""
+    columns = []
+    for c in range(len(table[0])):
+        below = [row[c] for row in table[1:] if c < len(row) and row[c].strip()]
+        if len(below) >= 3 and sum(_read(t) is not None for t in below) >= 0.8 * len(below):
+            columns.append(c)
+    first = [table[0][c].strip() for c in columns]
+    return any(_read(t) and re.search(r'\d[.,]\d', t) for t in first) and all(not t or _read(t) for t in first)
+
+
 def read_numbers(tables: list[list[list[str]]]) -> list[dict]:
     """Numbers of all tables: {table, row, column, text, value, format, decidedBy}; an uncertain one has value None, ambiguous
-    True and both `candidates`. Rows and columns are counted from 0, as in `tables`; the header row is left out."""
+    True and both `candidates`. Rows and columns are counted from 0, as in `tables`; the header row is left out,
+    a first row that is no header is not."""
     cells = []
     for t, table in enumerate(tables):
-        for r, row in enumerate(table[1:], 1):
+        if not table:
+            continue
+        first = 0 if _no_header(table) else 1
+        for r, row in enumerate(table[first:], first):
             for c, text in enumerate(row):
                 got = _read(text)
                 style = _style(got[1], got[3]) if got else False

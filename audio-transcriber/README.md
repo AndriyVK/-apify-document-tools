@@ -157,6 +157,7 @@ store:
 - A silent recording is not a problem; every other status except `ok` is, and so are wrong words, files that were not reached
   and a translation or a cross-check that was asked for and not done.
 - `expectedWords`: `["invoice", {"word": "contract", "count": 2, "file": "call-1"}]`; `count` must be exact.
+  When it may vary, give a range: `{"word": "invoice", "min": 3, "max": 5}`, or only one of the two.
   `absentWords`: `["refund"]` - a control that nothing is added to the speech.
 - With `failOnProblems` the run itself ends as FAILED, and CI, n8n or Make stop without extra code. The results are saved
   before that and are charged as usual.
