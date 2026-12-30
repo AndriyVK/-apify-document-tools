@@ -99,6 +99,21 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~office-to-pdf/run-sync-get-
 
 Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/AndriyVK/-apify-document-tools)
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put links to your own documents there and start it.
+
+- [Convert Word DOCX to PDF in bulk](https://apify.com/ai_admin/office-to-pdf/examples/word-docx-to-pdf)
+- [Convert DOCX to PDF/A for archives and e-filing](https://apify.com/ai_admin/office-to-pdf/examples/docx-to-pdf-a-archive)
+- [Convert Excel XLSX to PDF](https://apify.com/ai_admin/office-to-pdf/examples/excel-xlsx-to-pdf)
+- [Convert PowerPoint PPTX to PDF](https://apify.com/ai_admin/office-to-pdf/examples/powerpoint-pptx-to-pdf)
+- [Convert HTML files to PDF](https://apify.com/ai_admin/office-to-pdf/examples/html-to-pdf)
+- [Merge Word, Excel and PowerPoint files into one PDF](https://apify.com/ai_admin/office-to-pdf/examples/merge-office-files-into-one-pdf)
+- [Convert old Word DOC files to PDF](https://apify.com/ai_admin/office-to-pdf/examples/legacy-doc-to-pdf)
+- [Convert OpenDocument ODT, ODS, ODP to PDF](https://apify.com/ai_admin/office-to-pdf/examples/odt-opendocument-to-pdf)
+- [Convert images (PNG, JPG, TIFF) to PDF](https://apify.com/ai_admin/office-to-pdf/examples/images-to-pdf)
+- [Convert RTF documents to PDF](https://apify.com/ai_admin/office-to-pdf/examples/rtf-to-pdf)
+
 ## Guides
 
 - [Convert Word to PDF in Python without Word, checked word by word on 102 files](https://andriyvk.github.io/word-to-pdf-python-without-word/)

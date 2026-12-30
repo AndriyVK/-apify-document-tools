@@ -162,6 +162,21 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~document-to-markdown/run-sy
 
 Open source: [github.com/AndriyVK/-apify-document-tools](https://github.com/AndriyVK/-apify-document-tools)
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put links to your own documents there and start it.
+
+- [Extract tables from PDF to JSON](https://apify.com/ai_admin/document-to-markdown/examples/pdf-tables-to-json)
+- [OCR Ukrainian scanned PDFs to text](https://apify.com/ai_admin/document-to-markdown/examples/ocr-ukrainian-scanned-pdf)
+- [OCR Russian scanned PDFs to text](https://apify.com/ai_admin/document-to-markdown/examples/ocr-russian-scanned-pdf)
+- [Convert scanned PDF to Markdown with OCR](https://apify.com/ai_admin/document-to-markdown/examples/scanned-pdf-to-markdown)
+- [Split PDF into RAG chunks for vector databases](https://apify.com/ai_admin/document-to-markdown/examples/pdf-to-rag-chunks)
+- [Convert Word DOCX to Markdown](https://apify.com/ai_admin/document-to-markdown/examples/word-docx-to-markdown)
+- [Convert Excel XLSX sheets to JSON and Markdown](https://apify.com/ai_admin/document-to-markdown/examples/excel-xlsx-to-json)
+- [Extract text from PowerPoint PPTX slides](https://apify.com/ai_admin/document-to-markdown/examples/powerpoint-pptx-to-text)
+- [Convert old DOC, XLS, PPT and RTF files to Markdown](https://apify.com/ai_admin/document-to-markdown/examples/legacy-doc-xls-ppt-to-markdown)
+- [Extract text from images (PNG, JPG, TIFF) with OCR](https://apify.com/ai_admin/document-to-markdown/examples/image-ocr-to-text)
+
 ## Guides
 
 - [Scanned price list to a spreadsheet - rows, prices and article codes through one API call](https://andriyvk.github.io/scanned-price-list-to-csv/)

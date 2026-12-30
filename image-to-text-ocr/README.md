@@ -214,6 +214,21 @@ too: 31 of 50, where common decoders read none.
 
 Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put links to your own images there and start it.
+
+- [Image to text (OCR)](https://apify.com/ai_admin/image-to-text-ocr/examples/ocr-image-to-text)
+- [OCR Ukrainian images and scans](https://apify.com/ai_admin/image-to-text-ocr/examples/ocr-ukrainian-images)
+- [OCR Russian images to text](https://apify.com/ai_admin/image-to-text-ocr/examples/ocr-russian-images)
+- [Scanned PDF to text (OCR)](https://apify.com/ai_admin/image-to-text-ocr/examples/scanned-pdf-to-text-ocr)
+- [OCR with word bounding boxes](https://apify.com/ai_admin/image-to-text-ocr/examples/ocr-words-bounding-boxes)
+- [OCR receipts and screenshots](https://apify.com/ai_admin/image-to-text-ocr/examples/ocr-receipts-screenshots)
+- [Bulk OCR for many images](https://apify.com/ai_admin/image-to-text-ocr/examples/bulk-ocr-images)
+- [Extract a table from an image (OCR)](https://apify.com/ai_admin/image-to-text-ocr/examples/extract-table-from-image)
+- [Invoice table OCR - items, quantities, prices](https://apify.com/ai_admin/image-to-text-ocr/examples/invoice-table-ocr)
+- [OCR Cyrillic - Ukrainian and Russian together](https://apify.com/ai_admin/image-to-text-ocr/examples/ocr-cyrillic-ukrainian-russian)
+
 ## Guides
 
 - [Read a crumpled receipt with Python - the QR code, date and total that usual scanners miss](https://andriyvk.github.io/crumpled-receipt-qr-code-ocr-python/)

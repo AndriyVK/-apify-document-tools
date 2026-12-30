@@ -118,6 +118,21 @@ A document that cannot be downloaded or read gets an `error` field instead and i
 Plus a start fee of $0.006 per run ($0.0015 per GB of run memory, 4 GB by default), so that a run without results covers its platform cost. Subtitles are free. The run stops before it would exceed your
 maximum charge per run.
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put your own text or file link there and start it.
+
+- [Ukrainian text to speech (MP3)](https://apify.com/ai_admin/text-to-speech/examples/ukrainian-text-to-speech)
+- [Ukrainian male voice text to speech](https://apify.com/ai_admin/text-to-speech/examples/ukrainian-male-voice-tts)
+- [English text to speech MP3](https://apify.com/ai_admin/text-to-speech/examples/english-text-to-speech-mp3)
+- [PDF to audiobook (MP3)](https://apify.com/ai_admin/text-to-speech/examples/pdf-to-audiobook-mp3)
+- [Word document (DOCX) to speech in Ukrainian](https://apify.com/ai_admin/text-to-speech/examples/docx-to-speech-ukrainian)
+- [Russian text to speech (MP3)](https://apify.com/ai_admin/text-to-speech/examples/russian-text-to-speech)
+- [German text to speech (MP3)](https://apify.com/ai_admin/text-to-speech/examples/german-text-to-speech)
+- [Text to speech with SRT subtitles](https://apify.com/ai_admin/text-to-speech/examples/text-to-speech-with-srt-subtitles)
+- [Polish text to speech (MP3)](https://apify.com/ai_admin/text-to-speech/examples/polish-text-to-speech)
+- [Web page article to speech](https://apify.com/ai_admin/text-to-speech/examples/web-page-to-speech)
+
 ## Guides
 
 - [DOCX or PDF to MP3 with subtitles - a Ukrainian voice by API](https://andriyvk.github.io/docx-to-mp3-ukrainian-voice-subtitles/)

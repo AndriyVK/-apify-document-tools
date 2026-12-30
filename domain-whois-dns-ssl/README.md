@@ -81,6 +81,21 @@ not answer, DNS and SSL were not asked or not reached) is not charged either.
 
 Plus a start fee of $0.0005 per run (charged per GB of run memory, minimum one; the default 512 MB counts as one), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put your own domains there and start it.
+
+- [Bulk WHOIS lookup](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/bulk-whois-lookup)
+- [Domain expiry date checker](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/domain-expiry-checker)
+- [SSL certificate expiry checker](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/ssl-certificate-expiry-checker)
+- [Bulk DNS lookup (A, MX, NS, TXT)](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/bulk-dns-lookup)
+- [MX records check: email provider of domains](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/mx-records-email-provider-check)
+- [Domain registrar lookup](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/domain-registrar-lookup)
+- [SPF and DMARC TXT records check](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/spf-dmarc-txt-records-check)
+- [Domain portfolio monitor](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/domain-portfolio-monitor)
+- [Check .ua domains (WHOIS, DNS, SSL)](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/ukrainian-domains-ua-check)
+- [Bulk nameserver (NS) lookup](https://apify.com/ai_admin/domain-whois-dns-ssl/examples/nameserver-lookup-bulk)
+
 ## Guides
 
 - [Bulk WHOIS lookup in Python - registered or free, expiry dates and name servers of a whole list](https://andriyvk.github.io/bulk-whois-lookup-python/)

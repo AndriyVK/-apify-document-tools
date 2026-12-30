@@ -103,6 +103,21 @@ does not load at all gets an `error` field instead and is **not charged**.
 
 Plus a start fee of $0.005 per run ($0.0025 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. The run stops before it would exceed your maximum charge per run.
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put your own pages there and start it.
+
+- [Full-page website screenshot (PNG)](https://apify.com/ai_admin/website-screenshot/examples/full-page-website-screenshot)
+- [Mobile website screenshot](https://apify.com/ai_admin/website-screenshot/examples/mobile-website-screenshot)
+- [Convert URL to PDF](https://apify.com/ai_admin/website-screenshot/examples/url-to-pdf)
+- [Convert HTML code to PDF (Chrome rendering)](https://apify.com/ai_admin/website-screenshot/examples/html-code-to-pdf-chrome)
+- [Convert HTML to image (PNG)](https://apify.com/ai_admin/website-screenshot/examples/html-to-image)
+- [Bulk website screenshots](https://apify.com/ai_admin/website-screenshot/examples/bulk-website-screenshots)
+- [Screenshot of a page element (CSS selector)](https://apify.com/ai_admin/website-screenshot/examples/element-screenshot-css-selector)
+- [Dark mode website screenshot](https://apify.com/ai_admin/website-screenshot/examples/dark-mode-website-screenshot)
+- [Website thumbnail (JPEG)](https://apify.com/ai_admin/website-screenshot/examples/website-thumbnail-jpeg)
+- [Tablet website screenshot](https://apify.com/ai_admin/website-screenshot/examples/tablet-website-screenshot)
+
 ## Guides
 
 - [Webpage to PDF in Python: a list of URLs into clean PDFs and one file with bookmarks](https://andriyvk.github.io/webpage-to-pdf-python/)

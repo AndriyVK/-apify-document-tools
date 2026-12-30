@@ -78,6 +78,21 @@ A file that cannot be downloaded or opened gets an `error` field instead and is 
 Plus a start fee of $0.001 per run ($0.0005 per GB of run memory, 2 GB by default), so that a run without results covers its platform cost. Merging and ZIP are free. The run stops before it would exceed
 your maximum charge per run.
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put links to your own files there and start it.
+
+- [Convert PDF pages to PNG images](https://apify.com/ai_admin/pdf-image-converter/examples/pdf-to-png)
+- [Convert PDF to high-quality JPG (300 DPI)](https://apify.com/ai_admin/pdf-image-converter/examples/pdf-to-jpg-300-dpi)
+- [Create PDF page thumbnails](https://apify.com/ai_admin/pdf-image-converter/examples/pdf-thumbnails)
+- [Get the first page of a PDF as an image](https://apify.com/ai_admin/pdf-image-converter/examples/pdf-first-page-preview)
+- [Convert iPhone HEIC photos to JPG](https://apify.com/ai_admin/pdf-image-converter/examples/heic-to-jpg)
+- [Merge images into one PDF](https://apify.com/ai_admin/pdf-image-converter/examples/images-to-one-pdf)
+- [Convert PNG and JPG images to WebP](https://apify.com/ai_admin/pdf-image-converter/examples/png-to-webp)
+- [Split multi-page TIFF into PNG images](https://apify.com/ai_admin/pdf-image-converter/examples/multi-page-tiff-to-png)
+- [Convert PDF pages to WebP](https://apify.com/ai_admin/pdf-image-converter/examples/pdf-to-webp)
+- [Resize images in bulk](https://apify.com/ai_admin/pdf-image-converter/examples/resize-images-bulk)
+
 ## Guides
 
 - [Convert HEIC photos to JPG in Python in bulk](https://andriyvk.github.io/heic-to-jpg-python-bulk/)

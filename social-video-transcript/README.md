@@ -185,6 +185,21 @@ videos you are allowed to use.
 When Groq is at its limit, the same data may go to [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
 instead; Cloudflare states that it does not train AI models on it.
 
+## Ready-made examples
+
+Each one opens with its input filled in. Put your own video links there and start it.
+
+- [YouTube video transcript](https://apify.com/ai_admin/social-video-transcript/examples/youtube-video-transcript)
+- [Download YouTube subtitles as SRT and VTT](https://apify.com/ai_admin/social-video-transcript/examples/youtube-subtitles-srt-vtt)
+- [Translate a YouTube video into Ukrainian](https://apify.com/ai_admin/social-video-transcript/examples/translate-youtube-video-to-ukrainian)
+- [Translate YouTube subtitles into Spanish](https://apify.com/ai_admin/social-video-transcript/examples/translate-youtube-subtitles-spanish)
+- [TikTok video transcript](https://apify.com/ai_admin/social-video-transcript/examples/tiktok-video-transcript)
+- [Translate a TikTok video into Ukrainian](https://apify.com/ai_admin/social-video-transcript/examples/translate-tiktok-to-ukrainian)
+- [Facebook video and Reels transcript](https://apify.com/ai_admin/social-video-transcript/examples/facebook-video-transcript)
+- [Translate video subtitles into Russian](https://apify.com/ai_admin/social-video-transcript/examples/translate-video-subtitles-russian)
+- [Video transcript text for AI and LLMs](https://apify.com/ai_admin/social-video-transcript/examples/video-transcript-for-ai-llm)
+- [Bulk video transcripts: YouTube, TikTok, Facebook](https://apify.com/ai_admin/social-video-transcript/examples/bulk-video-transcripts-multi-platform)
+
 ## Guides
 
 - [Translate TikTok, Reels and YouTube videos with Ukrainian subtitles by API](https://andriyvk.github.io/translate-videos-ukrainian-subtitles-api/)
