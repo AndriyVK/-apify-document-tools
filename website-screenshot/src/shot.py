@@ -8,7 +8,7 @@ import urllib.parse
 from typing import Awaitable, Callable
 
 from PIL import Image
-from playwright.async_api import Browser, Error as PlaywrightError, Route
+from playwright.async_api import Browser, Error as PlaywrightError, Page, Route
 from pypdf import PdfReader, PdfWriter
 
 DEVICES = {
@@ -48,17 +48,22 @@ async (maxHeight) => {
 MAX_FULL_HEIGHT = 20000
 # A page for paper. One locked to the height of the window grows to its content, else only its first screen is printed. A floating block
 # is printed on every sheet over the text: a bar at the top stays once, where the page has it, the others (chats, pop-ups) are left out.
-# Long lines of code, scrolled on the screen, are wrapped: on paper they are cut
+# Long lines of code, scrolled on the screen, are wrapped: on paper they are cut. A site that opens a window over the page may fix the page itself
+# in place: the block with most of the text is not floating, it is what the user wants
 FOR_PAPER_JS = r"""
 (hideFloating) => {
   const H = innerHeight, W = innerWidth, root = document.documentElement, body = document.body;
   const grow = [root, body], out = [], once = [], set = (el, k, v) => el.style.setProperty(k, v, 'important');
+  const all = body ? body.innerText.length : 0;
   for (const el of document.querySelectorAll('body *')) {
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
-    if (s.position === 'fixed' && s.display !== 'none' && r.width && r.height) (r.top <= 5 && r.height < H * 0.25 && r.width > W * 0.5 ? once : out).push(el);
+    if (s.position === 'fixed' && r.height > H && all > 400 && (el.innerText || '').length > all * 0.5) { set(el, 'position', 'static'); grow.push(el); }
+    else if (s.position === 'fixed' && s.display !== 'none' && r.width && r.height) (r.top <= 5 && r.height < H * 0.25 && r.width > W * 0.5 ? once : out).push(el);
     else if (s.position === 'sticky') once.push(el);
     else if (el.scrollHeight > el.clientHeight + 200 && el.clientHeight > H * 0.6 && el.clientWidth > W * 0.4 && /auto|scroll|hidden/.test(s.overflowY)) grow.push(el);
-    if (el.tagName === 'PRE' && s.whiteSpace === 'pre') { set(el, 'white-space', 'pre-wrap'); set(el, 'overflow-wrap', 'anywhere'); }
+    // a tall block that may scroll is not printed to its end
+    if (r.height > H * 1.5 && /auto|scroll/.test(s.overflowY)) set(el, 'overflow', 'visible');
+    if (/^pre(-wrap)?$/.test(s.whiteSpace) && el.closest('pre')) { set(el, 'white-space', 'pre-wrap'); set(el, 'overflow-wrap', 'anywhere'); set(el, 'min-width', '0'); set(el, 'max-width', '100%'); }
   }
   if (hideFloating) {
     for (const el of out) set(el, 'display', 'none');
@@ -71,6 +76,36 @@ FOR_PAPER_JS = r"""
   return hideFloating ? out.length : 0;
 }
 """
+PRINT_SECS = 60        # for printing, besides timeoutSecs
+PAPER = {'A3': (297, 420), 'A4': (210, 297), 'A5': (148, 210), 'Letter': (215.9, 279.4), 'Legal': (215.9, 355.6)}      # mm
+MM = {'mm': 1, 'cm': 10, 'in': 25.4, 'px': 25.4 / 96}
+
+
+def sheet_size(fmt: str, landscape: bool, margin: str) -> tuple[int, int]:
+    """The part of a sheet inside its margins, in CSS pixels: the page is laid out in it, not in the width of the window."""
+    m = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*(mm|cm|in|px)?\s*', str(margin))
+    edges = 2 * (float(m[1]) * MM[m[2] or 'px'] if m else 10)
+    width, height = PAPER.get(fmt, PAPER['A4'])[::-1 if landscape else 1]
+    return tuple(max(200, round((side - edges) * 96 / 25.4)) for side in (width, height))
+
+
+async def _for_paper(page: Page, sheet: tuple[int, int], hide: bool) -> int:
+    """The page is prepared at the size of the sheet: a site has other bars there than in a wide window, and its side panels are out of
+    sight. The scripts of the page are stopped for that moment: they would rebuild it for a phone, and the window is wide again after it."""
+    window = page.viewport_size
+    session = await page.context.new_cdp_session(page)
+    try:
+        await session.send('Emulation.setScriptExecutionDisabled', {'value': True})
+        await page.set_viewport_size({'width': sheet[0], 'height': sheet[1]})
+        await asyncio.sleep(0.2)
+        return await page.evaluate(FOR_PAPER_JS, hide)
+    finally:
+        await page.set_viewport_size(window)
+        await asyncio.sleep(0.1)
+        await session.send('Emulation.setScriptExecutionDisabled', {'value': False})
+        await session.detach()
+
+
 BLOCK_TITLES = re.compile(r'^(?:just a moment|attention required|access (?:to this page has been )?denied|are you a (?:human|robot)|'
                           r'robot or human|verify(?:ing)? you are (?:a )?human|security check|pardon our interruption|ddos-guard)', re.I)
 CONTENT_JS = r"""
@@ -172,12 +207,17 @@ async def _take(page, target: dict, opts: dict, status: int | None, answers: dic
     if fmt == 'pdf':
         await page.emulate_media(media='screen' if opts['pdfScreenMedia'] else 'print')
         if 'url' in target:         # own HTML is printed as it is written: its floating header may be meant for every sheet
-            hidden += await page.evaluate(FOR_PAPER_JS, opts['hideBanners'])
+            hidden += await _for_paper(page, sheet_size(opts['pdfFormat'], opts['pdfLandscape'], opts['pdfMargin']), opts['hideBanners'])
         margin = opts['pdfMargin']
         numbers = {'display_header_footer': True, 'header_template': '<span></span>', 'footer_template': PAGE_NUMBERS} \
             if opts['pdfPageNumbers'] else {}
-        data = await page.pdf(format=opts['pdfFormat'], landscape=opts['pdfLandscape'], print_background=True,
-                              margin={k: margin for k in ('top', 'right', 'bottom', 'left')}, **numbers)
+        limit = PRINT_SECS + opts['timeoutSecs']
+        try:        # Playwright has no limit of its own here, and a page with dozens of huge photos is printed for minutes
+            data = await asyncio.wait_for(page.pdf(
+                format=opts['pdfFormat'], landscape=opts['pdfLandscape'], print_background=True,
+                margin={k: margin for k in ('top', 'right', 'bottom', 'left')}, **numbers), limit)
+        except asyncio.TimeoutError as e:
+            raise ShotError(f'printing took longer than {limit} s: the page is too heavy (a larger timeoutSecs gives it more time)') from e
         if 'url' in target and not numbers:
             data = await asyncio.to_thread(without_empty_end, data)
         ctype = 'application/pdf'
@@ -273,4 +313,7 @@ async def capture(browser: Browser, ctx_opts: dict, target: dict, opts: dict,
     except PlaywrightError as e:
         raise ShotError(str(e).splitlines()[0][:300]) from e
     finally:
-        await context.close()
+        try:
+            await asyncio.wait_for(context.close(), 20)
+        except (asyncio.TimeoutError, PlaywrightError):
+            pass        # it is still printing; it goes with the browser

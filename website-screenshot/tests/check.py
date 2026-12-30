@@ -15,7 +15,7 @@ import pypdfium2 as pdfium
 from PIL import Image
 from playwright.async_api import async_playwright
 
-from src.shot import ShotError, capture, device_options, merge_pdfs
+from src.shot import ShotError, capture, device_options, merge_pdfs, sheet_size
 
 PAGES = {
     '/long.html': """<html><body style="margin:0">
@@ -34,6 +34,22 @@ PAGES = {
     '/floating.html': '<body style="margin:0"><header style="position:fixed;top:0;left:0;right:0;height:50px">TOPBAR</header>'
         '<div style="position:fixed;bottom:0;right:0;width:400px;height:400px;background:#fff">CHATBOX</div>'
         + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(80)) + '<pre>' + 'word ' * 100 + 'ENDOFLINE</pre></body>',
+    # the site pins the whole page and opens its own window over it
+    '/pinned.html': '<body style="margin:0"><div id="page" style="position:fixed;top:-300px;left:0;right:0">'
+        + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(80)) + '</div>'
+        '<div style="position:fixed;top:200px;left:600px;width:600px;height:400px;background:#fff">SUBSCRIBE</div></body>',
+    # a bar that is there only on a narrow window, as wide as a sheet of paper
+    '/narrow.html': '<style>#bar{display:none} @media (max-width:1000px){#bar{display:block;position:fixed;bottom:0;left:0;right:0;height:60px}}</style>'
+        '<body style="margin:0"><div id="bar">NARROWBAR</div>' + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(80))
+        + '<script>const phone = () => innerWidth < 1000 && (document.body.innerHTML = "PHONE"); addEventListener("resize", phone);'
+        'matchMedia("(max-width:1000px)").addEventListener("change", phone); new ResizeObserver(phone).observe(document.body)</script></body>',
+    # a side panel moved out of the narrow window; in the wide one it stands in its place
+    '/panel.html': '<style>#side{position:sticky;top:0;width:300px;float:left} @media (max-width:1000px){#side{position:fixed;top:0;bottom:0;'
+        'left:0;margin-left:-350px;float:none}}</style><body style="margin:0"><div id="side">SIDEPANEL</div>'
+        + ''.join(f'<p style="height:60px;text-align:right">Paragraph{n} RIGHTEDGE</p>' for n in range(80)) + '</body>',
+    '/tall.html': '<body style="margin:0"><div style="overflow:auto">' + ''.join(f'<p style="height:60px">Paragraph{n}</p>' for n in range(200)) + '</div></body>',
+    '/code.html': '<body style="margin:0"><pre style="display:flex;overflow:auto"><code style="flex-shrink:0;white-space:pre;display:block">'
+        + 'word ' * 100 + 'ENDOFLINE</code></pre></body>',
     '/block.html': '<title>Just a moment...</title><body>Checking your browser</body>',
     '/empty.html': '<title>x</title><body></body>',
     '/jump.html': '<title>first</title><body style="height:9000px"><script>setTimeout(() => location.href = "/locked.html", 400)</script></body>',
@@ -132,6 +148,23 @@ async def main():
         check('long line of code is wrapped', 'ENDOFLINE' in ''.join(t) and ''.join(t).count('word') == 100)
         t = words(await shot({'url': base + '/floating.html'}, {**PDF, 'hideBanners': False}))
         check('floating blocks stay when asked', sum('CHATBOX' in x for x in t) == len(t))
+        t = words(await shot({'url': base + '/pinned.html'}, PDF))
+        check('a pinned page is printed whole', all(f'Paragraph{n}' in ''.join(t) for n in range(80)) and 'SUBSCRIBE' not in ''.join(t), f'{len(t)} pages')
+        t = words(await shot({'url': base + '/narrow.html'}, PDF))
+        check('a bar of the narrow window is left out', 'NARROWBAR' not in ''.join(t) and 'PHONE' not in ''.join(t) and all(f'Paragraph{n}' in ''.join(t) for n in range(80)), f'{len(t)} pages')
+        t = words(await shot({'url': base + '/panel.html'}, PDF))
+        check('a side panel does not push the text off the sheet', ''.join(t).count('RIGHTEDGE') == 80 and len(t) <= 7, f'{len(t)} pages')
+        t = words(await shot({'url': base + '/tall.html'}, PDF))
+        check('a tall block that may scroll is printed to its end', all(f'Paragraph{n}' in ''.join(t) for n in range(200)), f'{len(t)} pages')
+        for size in ({}, {'pdfFormat': 'Letter'}, {'pdfFormat': 'A5', 'pdfMargin': '20mm'}, {'pdfFormat': 'A3', 'pdfLandscape': True}, {'pdfScreenMedia': True}):
+            t = words(await shot({'url': base + '/code.html'}, {**PDF, **size}))
+            check('code inside pre is wrapped', 'ENDOFLINE' in ''.join(t) and ''.join(t).count('word') == 100, str(size))
+            t = words(await shot({'url': base + '/pinned.html'}, {**PDF, **size}))
+            check('pinned page, other sheets', all(f'Paragraph{n}' in ''.join(t) for n in range(80)) and 'SUBSCRIBE' not in ''.join(t), str(size))
+        check('size of a sheet inside its margins', [sheet_size('A4', False, '10mm'), sheet_size('Letter', True, '0.5in'), sheet_size('A4', False, 'x')]
+              == [(718, 1047), (960, 720), (718, 1047)])
+        t = words(await capture(browser, device_options(pw, 'mobile', 0, 0, False), {'url': base + '/floating.html'}, PDF, host_ok))
+        check('pdf of a phone page', ''.join(t).count('TOPBAR') == 1 and 'CHATBOX' not in ''.join(t) and 'ENDOFLINE' in ''.join(t), f'{len(t)} pages')
         t = words(await shot({'html': PAGES['/floating.html']}, PDF))
         check('own HTML is printed as it is written', sum('TOPBAR' in x for x in t) == len(t) > 1)
         t = words(await shot({'url': base + '/tail.html'}, PDF))

@@ -196,7 +196,7 @@
             "minimum": 10,
             "maximum": 180,
             "default": 60,
-            "description": "Give up on a page that does not load in this time (not charged)."
+            "description": "Give up on a page that does not load in this time (not charged). Printing to PDF gets this time and one minute more."
         }
     },
     "required": []
