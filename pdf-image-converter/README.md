@@ -18,10 +18,11 @@ in bulk, with a download link for every file.
 
 | | This Actor | Typical alternatives in the Apify Store (Oct 2026) |
 |---|---|---|
-| **Price** | **from $2 per 1,000 images or pages** ($2.20 on Bronze, $2.50 on the free plan) | $2-10 per 1,000, often plus a per-file fee |
 | **Both directions** | PDF → images **and** images → PDF in one Actor, plus image format conversion | Often one direction per tool |
 | **iPhone HEIC** | HEIC/HEIF → JPG/PNG/WebP/PDF | Rarely supported |
 | **Control** | DPI 36-600, page ranges (`1-3,5,8-`), quality, max width, merge, ZIP | Often fixed settings |
+
+**Price: from $2 per 1,000 images or pages** ($2.20 on Bronze, $2.50 on the free plan), with no fee per file, plus a small start fee per run (see [Pricing](#pricing)). Merging and ZIP are free.
 
 ## Input
 
@@ -79,6 +80,7 @@ your maximum charge per run.
 
 ## Guides
 
+- [Convert HEIC photos to JPG in Python in bulk](https://andriyvk.github.io/heic-to-jpg-python-bulk/)
 - [PDF catalogue and HEIC photos from an iPhone to JPG in one run](https://andriyvk.github.io/uk/pdf-kataloh-heic-u-foto-dlia-mahazynu/) (in Ukrainian)
 
 ## Related Actors

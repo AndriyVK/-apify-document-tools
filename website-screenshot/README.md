@@ -16,11 +16,14 @@ with a download link for each file.
 
 | | This Actor | Typical alternatives |
 |---|---|---|
+| **Sheets you can hand over** | 39 real pages saved as PDF: none with cut lines of code, none with a pop-up or bar over every sheet | Plain browser printing of the same pages: 7 with cut code, 9 with something over every sheet (December 2026) |
 | **Devices** | Desktop, laptop, iPad, iPhone and Android at real pixel density, dark mode | Often desktop only |
 | **PDF** | Web pages **and your own raw HTML** (invoices, reports) to PDF - A4/Letter, margins, print or screen styles | Often screenshot only, or a separate PDF tool |
 | **Clean captures** | Cookie banners hidden, lazy images loaded, custom CSS, element screenshots | Banners and empty placeholders in the shot |
-| **Safety** | Requests to private networks blocked | - |
-| **Price** | **from $4 per 1,000** captures ($4.50 on Bronze, $5 on the free plan) | $0.83-20 per 1,000 |
+
+**Price: from $4 per 1,000 captures** ($4.50 on Bronze, $5 on the free plan), plus a small start fee per run (see [Pricing](#pricing)). A PDF counts as one capture with any number of sheets, the merged
+PDF is free, and a page that does not load is not charged. Links that come from your users are safe to pass on: requests to private
+networks are blocked.
 
 ## Input
 
@@ -102,6 +105,7 @@ Plus a start fee of $0.005 per run ($0.0025 per GB of run memory, 2 GB by defaul
 
 ## Guides
 
+- [Webpage to PDF in Python: a list of URLs into clean PDFs and one file with bookmarks](https://andriyvk.github.io/webpage-to-pdf-python/)
 - [Page screenshots and price tags of a shop - PDF and PNG through the API](https://andriyvk.github.io/uk/znimky-storinok-tsinnyky-pdf-mahazynu/) (in Ukrainian)
 
 ## Related Actors
@@ -127,8 +131,8 @@ curl -X POST "https://api.apify.com/v2/acts/ai_admin~website-screenshot/run-sync
 ## Limits
 
 - Pages behind a login, CAPTCHA or strong bot protection are captured as the visitor sees them (e.g. a login form).
-- Full-page screenshots are capped at 20,000 px height; longer pages are cut.
-- Some sites block data-centre IP addresses; such pages may load with an error or a block page.
+- A full-page screenshot goes down to 20,000 px. Save a longer page as PDF: it is printed to its end.
+- For a page with dozens of huge photos raise `timeoutSecs`: printing them takes longer.
 
 ## About the author
 

@@ -15,7 +15,7 @@ subtitles. Neural voices run inside the Actor: no API key, no account elsewhere,
 | **Ukrainian** | 4 natural Ukrainian voices (українська озвучка тексту), word stress from a Ukrainian dictionary, lively intonation | Rarely offered at all; open voices often stress Ukrainian words wrongly |
 | **Documents in** | PDF, DOCX, HTML, Markdown, TXT - menus, scripts and Markdown symbols skipped | Plain text only; you copy and clean the text yourself |
 | **Subtitles** | SRT + VTT timed per sentence, free | Extra tool or extra fee |
-| **Cost** | Per minute of audio; no API key or subscription elsewhere | ElevenLabs-style wrappers need your own paid key and bill per character |
+| **Cost** | Per minute of audio; no API key or subscription elsewhere | Wrappers of paid voice services need your own key and bill per character |
 
 ## Features
 

@@ -83,6 +83,7 @@ Plus a start fee of $0.0005 per run (charged per GB of run memory, minimum one; 
 
 ## Guides
 
+- [Bulk WHOIS lookup in Python - registered or free, expiry dates and name servers of a whole list](https://andriyvk.github.io/bulk-whois-lookup-python/)
 - [Check domain and SSL expiry for all your sites in Python - WHOIS, DNS and certificate in one call](https://andriyvk.github.io/domain-and-ssl-expiry-check-python/)
 - [Domain, certificate and mail of an online shop - all addresses in one run](https://andriyvk.github.io/uk/perevirka-domeniv-sertyfikativ-mahazynu/) (in Ukrainian)
 

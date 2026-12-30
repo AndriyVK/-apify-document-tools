@@ -389,7 +389,9 @@ def _read_table(crops, langs: str, check: CodeCheck | None = None) -> list[list[
     heads = [cell[0].isupper() for cell in table[0] if cell[:1].isalpha()]
     for c, text in enumerate(table[0]):         # before the numbers are named by their columns
         if text[:1].islower():
-            table[0][c] = _capital(flat[c], text, len(heads) >= 4 and sum(heads) >= 0.6 * len(heads))
+            word = text.split()[0]
+            below = word[0].upper() + word[1:] in {row[c].split()[0] for row in table[1:] if row[c].strip()}
+            table[0][c] = _capital(flat[c], text, below or len(heads) >= 4 and sum(heads) >= 0.6 * len(heads))
     before = len(check.numbers)
     numbers = _check_numbers(table, crops, langs, check)
     marks, likely = [], set()

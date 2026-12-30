@@ -32,12 +32,13 @@ confidence and position of every line and word.
 
 | | This Actor | Typical alternatives in the Apify Store (Nov 2026) |
 |---|---|---|
-| **Price** | **from $4 per 1,000 images** ($4.50 on Bronze, $5 on the free plan), no start fee per image | $4-7 per 1,000 (Google Lens wrappers), some add a fee per image |
 | **Output** | Text **plus** every line and word with confidence and bounding box | Often plain text only |
 | **Tables** | Ruled and borderless tables as rows of cells and Markdown, numbers as printed (`40 530,00`) | Columns read one after another, rows mixed up |
 | **Languages** | 38, several at once - incl. Ukrainian, Arabic, Chinese, Japanese, Hindi | Often English-first |
 | **Scans** | Scanned PDFs and multi-page TIFFs page by page, auto-rotate | Often images only |
 | **Privacy** | OCR runs inside the Actor - images are not sent to Google or other OCR APIs | Several wrap Google Lens |
+
+**Price: from $4 per 1,000 images** ($4.50 on Bronze, $5 on the free plan), with tables, confidence and boxes included and no fee added per image, plus a small start fee per run (see [Pricing](#pricing)).
 
 ## Input
 
