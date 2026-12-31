@@ -42,7 +42,7 @@ def test_the_others_are_converted(tmp_path, monkeypatch, names, failed, runs):
     fake.write_text(FAKE.format(log=log))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv('PATH', f'{tmp_path}:{os.environ["PATH"]}')
-    monkeypatch.setattr(c._soffice, '__defaults__', (2,))
+    monkeypatch.setattr(c._soffice, '__defaults__', (2, None))
     paths = [str(tmp_path / f'{n}.txt') for n in names.split()]
     os.mkdir(tmp_path / 'out')
     started = time.monotonic()

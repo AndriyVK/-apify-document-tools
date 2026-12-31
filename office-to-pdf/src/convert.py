@@ -12,6 +12,7 @@ import time
 
 from .changes import HIDDEN, NOT_HIDDEN, deleted_left, may_have_changes, settle_docx, settle_odt
 from .docx_rows import free_rows
+from .letters import FONTS, rare_arabic
 
 # Family -> LibreOffice PDF export filter
 FAMILIES = {
@@ -99,8 +100,8 @@ def _made(path: str, outdir: str, suffix: str = '.pdf') -> bool:
     return os.path.exists(out) and os.path.getsize(out) > 0
 
 
-def _soffice(paths: list[str], target: str, outdir: str, per_file: float = PER_FILE) -> bool:
-    """One LibreOffice for all the paths, in their order. True when it was stopped because one file took longer than `per_file` seconds."""
+def _soffice(paths: list[str], target: str, outdir: str, per_file: float = PER_FILE, fonts: str | None = None) -> bool:
+    """One LibreOffice for all the paths, in their order; `fonts` is a file of font settings. True when it was stopped because one file took longer than `per_file` seconds."""
     soffice = shutil.which('soffice') or shutil.which('libreoffice')
     if not soffice:
         raise ConversionError('LibreOffice is not available')
@@ -108,7 +109,8 @@ def _soffice(paths: list[str], target: str, outdir: str, per_file: float = PER_F
     profile = tempfile.mkdtemp(prefix='lo-profile-')
     process = subprocess.Popen([soffice, f'-env:UserInstallation=file://{profile}', '--headless', '--norestore',
                                 '--convert-to', target, '--outdir', outdir, *paths],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                               env={**os.environ, 'FONTCONFIG_FILE': fonts} if fonts else None)
     try:
         ready, since = 0, time.monotonic()
         while True:
@@ -130,19 +132,19 @@ def _soffice(paths: list[str], target: str, outdir: str, per_file: float = PER_F
         shutil.rmtree(profile, ignore_errors=True)
 
 
-def _run(paths: list[str], target: str, outdir: str) -> dict[str, ConversionError]:
+def _run(paths: list[str], target: str, outdir: str, fonts: str | None = None) -> dict[str, ConversionError]:
     """Converts all the paths; one that crashes or hangs LibreOffice does not take the others with it. Returns path -> error."""
     suffix = '.' + target.split(':')[0]
     errors: dict[str, ConversionError] = {}
 
     def alone(path: str) -> None:
-        slow = _soffice([path], target, outdir)
+        slow = _soffice([path], target, outdir, fonts=fonts)
         if not _made(path, outdir, suffix):
             errors[path] = ConversionError(SLOW if slow else UNREADABLE)
 
     todo = list(paths)
     while todo:
-        slow = _soffice(todo, target, outdir)
+        slow = _soffice(todo, target, outdir, fonts=fonts)
         last = max((i for i, p in enumerate(todo) if _made(p, outdir, suffix)), default=-1)
         for p in todo[:max(last, 0)]:       # passed over while the others were converted
             if not _made(p, outdir, suffix):
@@ -224,13 +226,21 @@ def convert_all(inputs: list[tuple[str, str]], outdir: str, *, pdfa: bool = Fals
     return results
 
 
+def _fonts(path: str, ext: str) -> str | None:
+    """Other font settings for a file with Arabic letters that the usual ones would take from two fonts."""
+    try:
+        return FONTS if os.path.exists(FONTS) and rare_arabic(path, ext) else None
+    except Exception:  # noqa: BLE001 - an odd file is converted as before
+        return None
+
+
 def _convert(inputs: list[tuple[str, str]], instead: dict[str, str], outdir: str, pdfa: bool) -> dict[str, str | ConversionError]:
     results: dict[str, str | ConversionError] = {}
-    groups: dict[str, list[str]] = {}
+    groups: dict[tuple[str, str | None], list[str]] = {}
     for path, ext in inputs:
-        groups.setdefault(EXT_FAMILY[ext], []).append(path)
-    for family, paths in groups.items():
-        errors = _run([instead.get(p, p) for p in paths], _filter(family, pdfa), outdir)
+        groups.setdefault((EXT_FAMILY[ext], _fonts(path, ext)), []).append(path)
+    for (family, fonts), paths in groups.items():
+        errors = _run([instead.get(p, p) for p in paths], _filter(family, pdfa), outdir, fonts)
         for p in paths:
             results[p] = errors.get(instead.get(p, p)) or _out(p, outdir)
     return results

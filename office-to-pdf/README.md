@@ -14,6 +14,8 @@ Word, Excel, PowerPoint, OpenDocument, RTF, TXT, CSV, HTML and images, modern an
 - **Aptos and other fonts that are not free.** Aptos (the default font of new Word files), Segoe UI, Trebuchet, Tahoma, Garamond, Book
   Antiqua and others print in the installed font closest to them in width. The choice was checked on 101 real Word files by the page count
   Word itself had saved in them.
+- **Arabic script with every mark.** Arabic, Persian, Urdu, Sindhi, Pashto and Quran verses with all their signs keep whole, joined words in
+  every input format. Fonts embedded in the document are used first.
 - **Tracked changes do not spoil the page.** A Word file with revisions still in it prints as its final text: insertions kept, deletions
   left out. `showChanges` prints them in colour instead, and `warnings` tells you which files had them.
 - **Batch and merge.** Convert hundreds of files in one run and optionally get them merged into a single PDF.

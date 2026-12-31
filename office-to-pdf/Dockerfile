@@ -14,7 +14,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 # What to print instead of Aptos, Segoe UI, Trebuchet and other fonts that are not free
 COPY fonts/office.conf /etc/fonts/conf.d/29-office.conf
-RUN fc-cache -f && cd /usr/src && fc-match "Aptos" | grep -q Lato && fc-match "Book Antiqua" | grep -q P052 \
+COPY fonts/arabic.conf /etc/fonts/arabic.conf
+RUN fc-cache -f && FONTCONFIG_FILE=/etc/fonts/arabic.conf fc-cache -f \
+ && FONTCONFIG_FILE=/etc/fonts/arabic.conf fc-list ':charset=628' family | grep -q 'Noto Naskh Arabic' \
+ && ! FONTCONFIG_FILE=/etc/fonts/arabic.conf fc-list ':charset=628' family | grep -q DejaVu \
+ && cd /usr/src && fc-match "Aptos" | grep -q Lato && fc-match "Book Antiqua" | grep -q P052 \
  && fc-match "Verdana" | grep -q Condensed && fc-match "Helvetica" | grep -q Liberation && fc-match "Times" | grep -q Liberation \
  && ! fc-list | grep -qiE 'DejaVuMathTeXGyre|Nimbus|StandardSymbolsPS|D050000L|Z003|DejaVuSerif-.*Italic'
 USER myuser
