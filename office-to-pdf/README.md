@@ -69,7 +69,7 @@ One dataset item per document:
 }
 ```
 
-`warnings` names what is worth a look in the source file: tracked changes, sound or video left out of PDF/A, or a field linked to a document property when the text saved
+`warnings` names what is worth a look in the source file: tracked changes, sound or video left out of PDF/A, own text typed in place of the line above the footnotes (the PDF has a plain line there), or a field linked to a document property when the text saved
 on the page and the property differ (both values are given).
 
 The PDFs are stored in the run's key-value store; `pdfUrl` is a ready download link. A document that cannot be

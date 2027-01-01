@@ -12,7 +12,7 @@
             "pages": { "type": "integer", "description": "Pages in the PDF" },
             "bytes": { "type": "integer", "description": "PDF size in bytes" },
             "pdfA": { "type": "boolean", "description": "The PDF is PDF/A-2b" },
-            "warnings": { "type": "array", "items": { "type": "string" }, "description": "What to check in this document: tracked changes, a linked field with two values. Empty when there is nothing to report" },
+            "warnings": { "type": "array", "items": { "type": "string" }, "description": "What to check in this document: tracked changes, a linked field with two values, own text in place of the line above the footnotes. Empty when there is nothing to report" },
             "merged": { "type": "boolean", "description": "This item is the merged PDF of all documents" },
             "documents": { "type": "integer", "description": "Documents in the merged PDF" },
             "error": { "type": "string", "description": "Why the document could not be converted (not charged)" }

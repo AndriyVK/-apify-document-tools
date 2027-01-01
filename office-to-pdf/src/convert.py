@@ -13,6 +13,7 @@ import time
 from .changes import HIDDEN, NOT_HIDDEN, deleted_left, may_have_changes, settle_docx, settle_odt
 from .docx_rows import free_rows
 from .letters import FONTS, rare_arabic
+from .notes import lost_separators
 
 # Family -> LibreOffice PDF export filter
 FAMILIES = {
@@ -164,6 +165,11 @@ def _prepare(path: str, ext: str, show: bool = False) -> list[str]:
     warnings: list[str] = []
     steps = {'.docx': (free_rows, settle_docx), '.odt': (settle_odt,), '.ott': (settle_odt,)}
     copy = path + '.fixed'
+    if ext in ('.docx', '.docm', '.dotx'):
+        try:
+            warnings += lost_separators(path)
+        except Exception:  # noqa: BLE001 - only a note
+            pass
     for step in steps.get('.docx' if ext in ('.docm', '.dotx') else ext, ()):
         try:
             if step is free_rows:
